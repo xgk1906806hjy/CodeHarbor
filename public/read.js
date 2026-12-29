@@ -79,7 +79,7 @@ function relatedList(item, result) {
   const rows = result?.items.filter(entry => entry.id !== item.id).slice(0, 4);
   if (!rows?.length) return '';
   return `<section class="panel side-panel">
-    <h2>更多${types[item.type].name}</h2>
+    <h2>${item.type === 'blog' ? '相关文章' : '更多' + types[item.type].name}</h2>
     ${rows.map(entry => `<a href="${href(entry.type, entry.id)}">${esc(entry.title)}</a>`).join('')}
   </section>`;
 }
@@ -132,7 +132,8 @@ export async function read({ route, id, query }) {
     get('/users/' + segment(item.author.id)).catch(() => null),
     isPublic && get(withQuery('/comments', { targetType: type, targetId: id, page: query.get('comments') || 1, pageSize: 10 })).catch(err => err),
     showResponses && get(withQuery(`${resource(type, id)}/responses`, { page: query.get('responses') || 1, pageSize: 10 })).catch(err => err),
-    get(types[type].path + '?sort=hot&pageSize=5').catch(() => null)
+    type === 'blog' ? { items: item.relatedBlogs || [] }
+      : get(types[type].path + '?sort=hot&pageSize=5').catch(() => null)
   ]);
   const cover = safeURL(item.coverUrl);
   const { body, toc } = renderMarkdown(item.body);

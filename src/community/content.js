@@ -1,6 +1,6 @@
 const { randomUUID } = require('node:crypto');
 const { fail, requireUser, stages, text, choice, date, amount, link, notify, list, authorFields, publicUser } = require('./common');
-const { readContent, published, contentList } = require('./queries');
+const { readContent, published, contentList, visible, contentFrom } = require('./queries');
 
 function tags(value) {
   if (!Array.isArray(value) || value.length > 10) fail(400, '最多添加 10 个标签');
@@ -103,6 +103,30 @@ function responses(ctx, id) {
   return { id: responseId, body: message, createdAt };
 }
 
+function relatedBlogs(ctx, item) {
+  const rows = ctx.db.prepare(`
+    SELECT id, title, type FROM (
+      SELECT c.id, c.title, c.type, c.category,
+        COALESCE(c.published_at, c.created_at) AS published_time, c.search_id,
+        (SELECT COUNT(DISTINCT candidate.value COLLATE NOCASE)
+          FROM json_each(c.tags) candidate
+          WHERE EXISTS (
+            SELECT 1 FROM json_each(?) current_tag
+            WHERE current_tag.value = candidate.value COLLATE NOCASE
+          )) AS shared_tags
+      FROM ${contentFrom}
+      WHERE ${visible} AND c.type = 'blog' AND c.id != ?
+    )
+    WHERE shared_tags > 0 OR (? != '' AND category = ?)
+    ORDER BY shared_tags DESC, published_time DESC, search_id DESC
+    LIMIT 4
+  `).all(JSON.stringify(item.tags), item.id, item.category, item.category);
+  const candidates = rows.length ? rows : contentList({
+    db: ctx.db, user: null, query: new URLSearchParams({ sort: 'hot', pageSize: '5' })
+  }, 'blog').items.filter(entry => entry.id !== item.id).slice(0, 4);
+  return candidates.map(({ id, title, type }) => ({ id, title, type }));
+}
+
 function handleContent(ctx, resource, id, action) {
   const { db, user, method } = ctx;
   const type = { blogs: 'blog', tools: 'tool', requirements: 'requirement' }[resource];
@@ -123,6 +147,7 @@ function handleContent(ctx, resource, id, action) {
       db.prepare('UPDATE contents SET views=views+1 WHERE id=?').run(id);
       item.stats.views++;
     }
+    if (type === 'blog') item.relatedBlogs = relatedBlogs(ctx, item);
     return item;
   }
   if (!action && method === 'PATCH') return saveContent(ctx, type, ownerContent(ctx, type, id));
