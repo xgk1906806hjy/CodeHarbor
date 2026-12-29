@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 210" fill="none">
+  <defs>
+    <linearGradient id="face" x1="0" y1="0" x2=".8" y2="1">
+      <stop stop-color="#fff"/><stop offset=".48" stop-color="#e5f6ff"/><stop offset="1" stop-color="#aeccff"/>
+    </linearGradient>
+    <linearGradient id="edge">
+      <stop stop-color="#7dbbff"/><stop offset=".45" stop-color="#cef7ff"/><stop offset=".52" stop-color="#72a6ff"/><stop offset="1" stop-color="#4762ff"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="0" y1=".3" x2=".85" y2="1">
+      <stop stop-color="#70fcff"/><stop offset=".48" stop-color="#3070fe"/><stop offset="1" stop-color="#8c51ef"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#a1e6ff" stop-opacity=".6"/><stop offset="1" stop-color="#a1e6ff" stop-opacity="0"/>
+    </radialGradient>
+    <path id="tile" d="M-91-9-17-47Q0-55 17-47L91-9Q110 1 91 11L17 50Q0 58-17 50L-91 11Q-110 1-91-9Z"/>
+    <path id="edgeTile" d="M-100 0V11Q-100 17-91 22L-17 61Q0 69 17 61L91 22Q100 17 100 11V0Z"/>
+    <path id="star" d="M0-46C6-15 13-8 44 0 13 7 7 15 0 46-7 15-14 8-44 0-14-8-7-15 0-46Z"/>
+    <g id="chip">
+      <use href="#edgeTile" fill="url(#edge)" opacity=".68"/>
+      <use href="#tile" fill="url(#shine)" stroke="#bce6ff" stroke-width="1.4"/>
+    </g>
+  </defs>
+  <ellipse cx="271" cy="105" rx="202" ry="105" fill="url(#glow)"/>
+  <g stroke="#b6e2ff" transform="rotate(-18 267 110)">
+    <ellipse cx="267" cy="110" rx="246" ry="75" opacity=".35"/>
+    <ellipse cx="267" cy="110" rx="214" ry="61" stroke-dasharray="4 6" opacity=".42"/>
+    <circle cx="145" cy="45" r="4" fill="#d8fbff"/>
+    <circle cx="455" cy="158" r="4" fill="#fff"/>
+  </g>
+  <g transform="translate(266 73)">
+    <use href="#chip" y="50" opacity=".72"/>
+    <use href="#chip" y="25"/>
+    <use href="#edgeTile" fill="url(#edge)"/>
+    <use href="#tile" fill="url(#face)" stroke="#fff" stroke-width="2"/>
+    <g transform="scale(1 .62) rotate(-12)" fill="url(#shine)">
+      <use href="#star" x="-5" y="6"/>
+      <use href="#star" transform="translate(31 -27) scale(.42)"/>
+      <use href="#star" transform="translate(34 20) scale(.24)"/>
+    </g>
+  </g>
+  <g fill="#fff">
+    <use href="#star" transform="translate(143 134) scale(.32)"/>
+    <use href="#star" transform="translate(381 43) scale(.22)"/>
+    <use href="#star" transform="translate(422 124) scale(.36)"/>
+    <circle cx="354" cy="176" r="2.6"/><circle cx="127" cy="58" r="2"/><circle cx="70" cy="166" r="2"/>
+  </g>
+  <g transform="translate(100 87) rotate(-12)" stroke="#e1f5ff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="-27" y="-24" width="54" height="48" rx="13" fill="#a4dfff" fill-opacity=".22" stroke-width="1" stroke-opacity=".62"/>
+    <path d="m-9-7-7 7 7 7M9-7l7 7-7 7M3-11l-6 22"/>
+  </g>
+  <g transform="translate(398 162) rotate(14)" stroke="#e3f8ff" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="-21" y="-21" width="42" height="42" rx="11" fill="#a4dfff" fill-opacity=".2" stroke-opacity=".65"/>
+    <path d="m-13 8 7-9 6 6 5-4 8 10h-24" stroke-width="2.8"/>
+    <circle cx="6" cy="-7" r="3.5" fill="#fff"/>
+  </g>
+</svg>

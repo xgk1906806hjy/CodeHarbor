@@ -17,7 +17,7 @@
 | `sort` | `relevance` 综合、`latest` 最新发布、`updated` 最近更新、`hot` 互动热度、`favorites` 收藏数 |
 | `page`、`pageSize` | 从第 1 页开始，默认每页 20 条，最大 100 条 |
 
-`GET /api/v1/categories` 和 `GET /api/v1/tags` 返回分页字符串，支持按 `type` 查询。列表按公开使用次数排序。没有结果时页面提供重置筛选和发布入口。
+`GET /api/v1/categories` 和 `GET /api/v1/tags` 返回分页字符串，支持按 `type` 查询。分类接口还支持用单个 `tag` 精确筛选。比如 `/api/v1/categories?type=tool&tag=AI` 只返回公开 AI 工具使用的分类。列表按公开使用次数排序。没有结果时页面提供重置筛选和发布入口。
 
 ## 实现与验收
 

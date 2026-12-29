@@ -51,12 +51,12 @@ function client(origin) {
   };
 }
 
-async function fixture(t, roles = []) {
+async function fixture(t, roles = [], { seed = false } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'codeharbor-acceptance-'));
   const adminEmail = 'moderator@example.test';
   let server;
   async function start() {
-    server = createServer({ dataDir, seed: false, adminEmail });
+    server = createServer({ dataDir, seed, adminEmail });
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     return `http://127.0.0.1:${server.address().port}`;
@@ -126,6 +126,28 @@ test('游客可读空列表，写操作、私有列表和后台需要登录', as
     '/users/me/following', '/notifications', '/admin/logs']) {
     await guest.get(path, 401);
   }
+});
+
+test('演示服务重启保留 AI 目录 ID、访问量和下架状态，分页和收藏继续可用', async t => {
+  const { guest, moderator, reader, restart } = await fixture(t, ['moderator', 'reader'], { seed: true });
+  const directory = '/tools?tag=AI';
+  const original = await guest.get(directory);
+  const [saved, hidden] = original.items;
+  assert.equal(original.total, 15);
+  const first = await guest.get(directory + '&pageSize=10');
+  const next = await guest.get(directory + '&pageSize=10&page=2');
+  assert.deepEqual([...ids(first), ...ids(next)], ids(original));
+  const visit = await guest.post('/tools/' + saved.id + '/visit');
+  assert.equal(visit.url, saved.url);
+  await reader.post('/interactions/favorites', { targetType: 'tool', targetId: saved.id, active: true });
+  await moderator.post('/admin/moderation/' + hidden.id + '/hide', { targetType: 'tool', note: '待核对链接' });
+  const restarted = await restart();
+  assert.deepEqual(ids(await restarted.get(directory)), ids(original).filter(id => id !== hidden.id));
+  await restarted.get('/tools/' + hidden.id, 404);
+  await restarted.post('/auth/login', reader.credentials);
+  const favorites = await restarted.get('/users/me/favorites?type=tool&tag=AI');
+  assert.deepEqual(ids(favorites), [saved.id]);
+  assert.equal(favorites.items[0].stats.views, 1);
 });
 
 test('个人资料只允许本人维护，退出再登录后数据一致', async t => {

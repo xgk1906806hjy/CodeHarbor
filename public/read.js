@@ -138,7 +138,9 @@ export async function read({ route, id, query }) {
   const { body, toc } = renderMarkdown(item.body);
   const views = item.type === 'requirement' ? '' : `<span>${item.stats.views} ${type === 'tool' ? '次访问' : '次阅读'}</span>`;
   const notice = item.moderationNote ? `<p class="notice">审核意见 · ${esc(item.moderationNote)}</p>` : '';
-  return `<div class="breadcrumb"><a href="#home">首页</a> / <a href="#${route}">${types[type].title}</a> / 详情</div>
+  const collection = type === 'tool' && item.tags.some(tag => tag.toUpperCase() === 'AI')
+    ? '<a href="#ai-tools">AI 工具集合</a> / ' : '';
+  return `<div class="breadcrumb"><a href="#home">首页</a> / <a href="#${route}">${types[type].title}</a> / ${collection}详情</div>
     <div class="reading-grid">
       <div class="column">
         <article class="panel reading">
@@ -167,6 +169,11 @@ export async function interact(button) {
   const active = button.getAttribute('aria-pressed') !== 'true';
   const result = await write(`/interactions/${kind}`, { targetType: type, targetId: id, active });
   button.setAttribute('aria-pressed', result.active);
+  if (button.classList.contains('ai-bookmark')) {
+    if (!result.active && button.closest('[data-saved-only]')) reload(true);
+    else toast(result.active ? '已添加到我的收藏' : '已取消收藏');
+    return;
+  }
   button.innerHTML = toggleLabel(kind, result.active, result.count);
 }
 

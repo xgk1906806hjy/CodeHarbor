@@ -55,19 +55,21 @@ function editorBody(item) {
   </div>`;
 }
 
-export async function editor({ route, id: type, extra: id }) {
+export async function editor({ route, id: type, extra: id, query }) {
   if (!Object.hasOwn(types, type) || (route === 'edit' ? !id : id)) throw error('发布地址无效', 404);
+  const ai = type === 'tool' && !id && query.get('tag') === 'AI';
   const [item, options] = await Promise.all([
-    id ? get(resource(type, id)) : { tags: [], body: '', title: '', status: 'draft' },
+    id ? get(resource(type, id)) : { tags: ai ? ['AI'] : [], body: '', title: '', status: 'draft' },
     get(`/categories?type=${type}&pageSize=100`).catch(() => ({ items: [] }))
   ]);
   if (id && !isOwner(item.author)) throw error('只有作者可以编辑此内容', 403);
   if (item.status === 'hidden') throw error('内容已下架，需管理员恢复后才能编辑', 403);
   const suggestions = [...new Set([...categories[type], ...options.items])];
   const title = id ? '编辑' + types[type].name : types[type].create;
-  const back = id ? href(type, id) : '#' + types[type].route;
+  const back = id ? href(type, id) : ai ? '#ai-tools' : '#' + types[type].route;
   const saving = item.status === 'published' && type !== 'tool';
-  const hint = type === 'tool' ? '提交或更新工具后，管理员审核通过才会公开。'
+  const hint = ai ? '保留 AI 标签，审核通过后工具会同时出现在集合和工具箱。'
+    : type === 'tool' ? '提交或更新工具后，管理员审核通过才会公开。'
     : type === 'requirement' ? '请写明交付范围。平台仅提供站内响应，不处理交易。'
       : '可用 Markdown 编写正文。HTML 以纯文本显示。';
   return `${pageHeader(title, hint, `<a class="btn" href="${back}">取消</a>`)}

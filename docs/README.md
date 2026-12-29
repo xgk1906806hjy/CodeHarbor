@@ -6,7 +6,7 @@
 - home：首页与信息流。
 - auth：注册、登录和会话。
 - blog：博客发布、阅读和管理。
-- toolbox：工具提交、浏览和收藏。
+- [toolbox](toolbox/README.md) 包括工具提交、浏览、收藏和 AI 工具集合。
 - requirements：需求发布、响应和状态管理。
 - interactions：点赞、收藏、评论、关注和通知。
 - search：全局搜索、筛选和排序。

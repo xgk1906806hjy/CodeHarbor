@@ -75,7 +75,7 @@ function homeSection(type, title, items) {
       ? `<strong class="budget">${budget(item.budget)}</strong> · ${item.stats.responses} 人响应`
       : `${esc(item.platform || item.category)} · ${item.stats.favorites} 人收藏`;
     return `<a class="compact-row" href="${href(type, item.id)}">
-      ${type === 'tool' ? `<span class="app-icon">${esc(Array.from(item.title)[0].toUpperCase())}</span>` : ''}
+      ${type === 'tool' ? toolMark(item) : ''}
       <span><strong>${esc(item.title)}</strong><small>${info}</small></span>
     </a>`;
   }).join('');
@@ -84,6 +84,12 @@ function homeSection(type, title, items) {
       <a href="#${route}" class="more">查看全部 ${icon('arrow')}</a></div>
     ${rows || empty(`暂无${types[type].name}`, '', `<a class="btn" href="#publish/${type}">${create}</a>`)}
   </section>`;
+}
+
+export function toolMark(item) {
+  return item.iconUrl
+    ? `<span class="app-icon brand-icon"><img src="${esc(item.iconUrl)}" width="32" height="32" alt=""></span>`
+    : `<span class="app-icon" aria-hidden="true">${esc(Array.from(item.title)[0].toUpperCase())}</span>`;
 }
 
 function homeActivity(data, following) {
@@ -206,7 +212,8 @@ export async function browse(context) {
   const publish = Object.hasOwn(types, selectedType) ? selectedType : 'blog';
   const noData = empty('没有匹配的内容', '请尝试更短的关键词，或调整筛选条件。',
     `<a class="btn" href="#${route}">重置搜索</a><a class="btn primary" href="#publish/${publish}">${types[publish].create}</a>`);
-  return `${pageHeader(title, desc, type ? publishButton(type) : '')}
+  const collection = type === 'tool' ? `<a class="btn collection-link" href="#ai-tools">${icon('sparkles')}AI 工具集合</a>` : '';
+  return `${pageHeader(title, desc, type ? collection + publishButton(type) : '')}
     <section class="panel">
       ${listFilters(context, selectedType, categories.items, popularTags.items)}
       <div class="result-info"><span>共 ${data.total} 条结果</span>

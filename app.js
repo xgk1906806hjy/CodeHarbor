@@ -3,6 +3,7 @@ import {
   parseRoute, reload, segment, session, submitDialog, toast, updateSession, withQuery, write
 } from './public/shared.js';
 import { browse, byRoute, home } from './public/browse.js';
+import { aiTools } from './public/ai.js';
 import {
   authDialog, logout, markRead, notifications, profile, profileDialog, showUnread
 } from './public/account.js';
@@ -32,7 +33,8 @@ function navigation() {
   };
   byId('navigation').innerHTML = `<div class="nav-group">
       <p>社区</p>${link('home', '首页', 'home')}${link('blog', '技术博客', 'book')}
-      ${link('toolbox', '工具箱', 'tools')}${link('requirements', '需求广场', 'users')}
+      ${link('toolbox', '工具箱', 'tools')}${link('ai-tools', 'AI 工具', 'sparkles')}
+      ${link('requirements', '需求广场', 'users')}
     </div>
     <div class="nav-group personal">
       <p>我的空间</p>
@@ -73,6 +75,7 @@ function view(context) {
   if (route === 'user' && id && !extra) return profile(context);
   if (!id) {
     if (route === 'home') return home(context);
+    if (route === 'ai-tools') return aiTools(context);
     if (route === 'search') return browse(context);
     if (route === 'me') return profile(context);
     if (route === 'notifications') return notifications(context);
@@ -97,7 +100,7 @@ async function render(preserveScroll = false) {
   const previousPosition = window.scrollY;
   currentHash = location.hash;
   search.classList.remove('expanded');
-  searchInput.value = context.query.get('keyword') || '';
+  searchInput.value = context.route === 'ai-tools' ? '' : context.query.get('keyword') || '';
   navigation();
   main.setAttribute('aria-busy', 'true');
   main.innerHTML = '<p class="state loading" role="status">正在加载…</p>';

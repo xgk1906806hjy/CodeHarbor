@@ -284,6 +284,65 @@ input:focus, textarea:focus, select:focus {
 .pagination { justify-content: center; padding: 18px var(--gutter); border-top: 1px solid var(--line); color: var(--muted); }
 .pagination .btn { min-height: 34px; padding: 5px 12px; }
 
+/* AI tools */
+.nav-link[data-route="ai-tools"]:not([aria-current]) .icon, .collection-link { color: #6149ce; }
+.ai-hero {
+  padding: 26px 34px 30px; border-radius: 15px;
+  background: url("public/ai-hero.svg") right center / auto 100% no-repeat,
+    linear-gradient(112deg, #123eac 0%, #2456dc 43%, #5553e0 78%, #724bd5);
+}
+.ai-hero h1 { color: white; font-size: clamp(27px, 2.35vw, 36px); }
+.ai-hero p { margin-top: 5px; color: #e5eeff; font-size: 15px; }
+.ai-search {
+  display: flex; gap: 10px; align-items: center; width: min(510px, 56%); margin-top: 19px;
+  padding: 5px 5px 5px 16px; background: white; color: var(--muted); border-radius: 10px;
+  box-shadow: 0 5px 14px #0e246829;
+}
+.ai-search:focus-within { outline: 3px solid #91caff; }
+.ai-search input { flex: 1; padding: 0; box-shadow: none; border: 0; min-height: 36px; }
+.ai-search .btn { padding-inline: 23px; min-height: 36px; }
+.ai-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.ai-filters a {
+  display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border-radius: 8px;
+  color: var(--text); font-weight: 550; min-height: 36px;
+}
+.ai-filters a:hover, .ai-controls .btn[aria-current] { background: #e3ebff; color: var(--brand-dark); }
+.ai-filters a[aria-current] { color: #fff; background: var(--brand); }
+.ai-filters small { color: inherit; font-size: 12px; }
+.ai-controls .actions { margin-left: auto; }
+.ai-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.ai-card {
+  position: relative; display: flex; flex-direction: column; gap: 15px; padding: 20px 21px 16px;
+  transition: border-color .16s, box-shadow .16s;
+}
+.ai-card:hover, .ai-card:focus-within { border-color: #b1caff; box-shadow: 0 5px 20px #233f740e; }
+.ai-top, .ai-name { display: flex; gap: 13px; min-width: 0; align-items: center; }
+.ai-name { flex: 1; }
+.ai-name::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius); }
+.ai-card .external, .ai-bookmark { position: relative; }
+.ai-name h2 { font-size: 18px; letter-spacing: -.02em; }
+.ai-name:hover h2 { color: var(--brand); }
+.ai-name small { display: block; margin-top: 1px; font-size: 12px; }
+.ai-name .app-icon { width: 48px; height: 48px; border-radius: 13px; }
+.app-icon.brand-icon, .compact-row .app-icon.brand-icon {
+  background: white; border: 1px solid #e5e9f2; box-shadow: 0 2px 5px #233f740a;
+}
+.compact-row .brand-icon img { width: 26px; height: 26px; }
+.ai-bookmark { margin: -4px -7px 0 0; align-self: flex-start; flex: none; }
+.ai-bookmark[aria-pressed="true"] .icon { color: var(--brand); fill: var(--brand); }
+.ai-card .summary {
+  font-size: 14px; color: #516077; line-height: 1.72;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.ai-card .split { margin-top: auto; }
+.ai-kind { border-radius: 6px; font-size: 12px; padding: 3px 9px; color: #1b57bb; background: #ecf3ff; }
+.ai-kind[data-category="编程开发"] { color: #007254; background: #e4f8f1; }
+.ai-kind[data-category="搜索研究"] { color: #6841ba; background: #f1ecff; }
+.ai-kind[data-category="设计创作"] { color: #a44b12; background: #fff1e5; }
+.ai-card .external { border: 0; padding: 4px 0; gap: 4px; color: #526988; }
+.ai-card .external span { color: inherit; font-size: 13px; }
+.ai-card .external:hover { color: var(--brand); text-decoration: underline; }
+
 /* Reading, comments and editing */
 .reading-grid { grid-template-columns: minmax(0, 1fr) minmax(245px, 28%); }
 .reading, .discussion, .author-info, .side-panel, .editor { padding: var(--gutter); }
@@ -409,6 +468,9 @@ dialog::backdrop { background: rgba(15,31,58,.48); backdrop-filter: blur(3px); }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
 
 @media (max-width: 1200px) {
+  .ai-card { padding: 17px 16px 13px; gap: 12px; }
+  .ai-grid { gap: 13px; }
+  .ai-hero { background-size: 48% auto, cover; padding: 24px 27px; }
   :root { --space: 16px; --gutter: 20px; --rail-width: 186px; }
   #main { padding: 22px 22px 56px; }
   #navigation { padding-inline: 12px; }
@@ -423,6 +485,10 @@ dialog::backdrop { background: rgba(15,31,58,.48); backdrop-filter: blur(3px); }
   .profile > .actions { width: 100%; justify-content: flex-start; }
 }
 
+@media (max-width: 1100px) {
+  .ai-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ai-filters a { padding-inline: 10px; }
+}
 @media (max-width: 980px) {
   :root { --rail-width: 98px; --gutter: 17px; }
   #navigation { padding: 16px 9px; }
@@ -482,6 +548,16 @@ dialog::backdrop { background: rgba(15,31,58,.48); backdrop-filter: blur(3px); }
 }
 
 @media (max-width: 680px) {
+  .ai-hero { padding: 20px 16px 16px; background-size: auto 61%, cover; background-position: right -40px top, center; }
+  .ai-hero p { font-size: 13px; max-width: 60%; text-wrap: balance; }
+  .ai-search { width: 100%; margin-top: 14px; gap: 7px; padding-left: 11px; }
+  .ai-search .btn { padding-inline: 15px; }
+  .ai-filters { gap: 4px; }
+  .ai-filters a { padding-inline: 8px; font-size: 13px; }
+  .ai-grid { grid-template-columns: minmax(0, 1fr); }
+  .ai-top { gap: 8px; }
+  .ai-name .app-icon { width: 43px; height: 43px; }
+  .ai-card { padding: 16px 17px 12px; gap: 11px; }
   :root { --space: 14px; --gutter: 16px; }
   #search { display: none; }
   #search.expanded { display: flex; position: absolute; left: 12px; right: 12px; z-index: 5; background: #fff; }
@@ -533,6 +609,9 @@ dialog::backdrop { background: rgba(15,31,58,.48); backdrop-filter: blur(3px); }
 }
 
 @media (max-width: 450px) {
+  .ai-filters { width: 100%; justify-content: space-between; gap: 2px; }
+  .ai-filters a { padding-inline: 6px; }
+  .ai-hero { background-size: 54vw auto, cover; background-position: right -8vw top 10px, center; }
   .brand { font-size: 16px; }
   .hero { background-position: right -31px bottom, center; background-size: auto 52%, cover; }
   .hero p { max-width: 70%; }
@@ -546,6 +625,9 @@ dialog::backdrop { background: rgba(15,31,58,.48); backdrop-filter: blur(3px); }
   .editor-toolbar .plain { padding-inline: 3px; }
 }
 @media (max-width: 365px) {
+  .ai-hero h1 { font-size: 23px; }
+  .ai-filters a { padding-inline: 4px; font-size: 12px; }
+  .ai-filters small { display: none; }
   .brand span { display: none; }
   .brand small { display: block; font-size: 15px; padding: 0; border: 0; }
   .hero .actions { max-width: 65%; }

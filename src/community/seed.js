@@ -1,5 +1,6 @@
 const { transaction } = require('./common');
 const { saveContent } = require('./content');
+const { aiTools } = require('./ai-tools');
 
 const examples = [
   {
@@ -131,4 +132,23 @@ function seedCommunity(db, authorId) {
   });
 }
 
-module.exports = { seedCommunity };
+function seedAiTools(db, authorId) {
+  transaction(db, () => {
+    // Count hidden and soft-deleted rows too. A restart must not undo moderation.
+    const existing = new Set(db.prepare("SELECT url FROM contents WHERE type='tool' AND author_id=?")
+      .all(authorId).map(row => row.url));
+    const approve = db.prepare("UPDATE contents SET status='published', published_at=created_at WHERE id=?");
+    for (const tool of aiTools.toReversed()) {
+      if (existing.has(tool.url)) continue;
+      const body = {
+        ...tool, tags: ['AI', ...tool.tags], platform: tool.platform || 'Web', publish: true,
+        body: tool.summary + '\n\n## 试一试\n\n' + tool.example +
+          '\n\n## 使用提示\n\n用公开或脱敏的材料尝试。提交前检查文件和提示词，避免包含密钥、个人资料或未公开的代码。'
+      };
+      const content = saveContent({ db, user: { id: authorId }, body }, 'tool');
+      approve.run(content.id);
+    }
+  });
+}
+
+module.exports = { seedCommunity, seedAiTools };

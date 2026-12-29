@@ -147,6 +147,66 @@ async function guestChecks(page) {
   await main.locator('.hero').waitFor();
 }
 
+async function aiChecks(page) {
+  const main = page.locator('main');
+  await page.locator('#navigation a[href="#ai-tools"]').click();
+  await heading(page, 'AI 工具集合');
+  const cards = main.locator('.ai-card');
+  assert.equal(await cards.count(), 15);
+  await layouts(page, 'ai-tools', [1440, 1024, 768, 390]);
+  assert.ok(await cards.locator('img').evaluateAll(images => images.length === 15 &&
+    images.every(image => image.naturalWidth && new URL(image.src).origin === location.origin)));
+  const official = cards.locator('[data-visit]');
+  assert.ok(await official.evaluateAll(links => links.length === 15 && links.every(anchor =>
+    anchor.protocol === 'https:' && anchor.target === '_blank' && anchor.relList.contains('noopener') &&
+    anchor.relList.contains('noreferrer') && anchor.textContent.includes(anchor.host))));
+  await button(main, '收藏 Cursor').click();
+  await dialog(page).getByText('登录码境').waitFor();
+  await button(dialog(page), '关闭').click();
+  await link(main, '编程开发').click();
+  await link(main, 'Cursor').waitFor();
+  assert.equal(await cards.count(), 4);
+  const cursor = cards.filter({ has: link(page, 'Cursor') });
+  const outbound = cursor.locator('[data-visit]');
+  assert.equal(await outbound.getAttribute('href'), 'https://cursor.com/');
+  // Verify the separate tab and visit counter without contacting the actual provider.
+  await page.context().route('https://cursor.com/', route => route.fulfill({
+    contentType: 'text/html', body: '<title>Local preview</title><p>Cursor</p>'
+  }), { times: 1 });
+  const opened = page.waitForEvent('popup');
+  const visit = page.waitForResponse(response => response.url().endsWith('/visit'));
+  await outbound.click();
+  const popup = await opened;
+  await popup.getByText('Cursor').waitFor();
+  assert.equal(await popup.evaluate(() => window.opener), null);
+  await popup.close();
+  assert.equal((await (await visit).json()).data.views, 1);
+  const input = main.getByRole('searchbox', { name: '搜索 AI 工具' });
+  await input.fill('cursor');
+  await input.press('Enter');
+  await page.waitForURL(/keyword=cursor/);
+  await page.reload();
+  await link(main, 'Cursor').waitFor();
+  assert.equal(await cards.count(), 1);
+  assert.equal(await input.inputValue(), 'cursor');
+  const summary = await cursor.locator('.summary').boundingBox();
+  await page.mouse.click(summary.x + summary.width / 2, summary.y + summary.height / 2);
+  await heading(page, 'Cursor');
+  await main.locator('.markdown').getByText('试一试').waitFor();
+  await main.getByText('1 次访问').waitFor();
+  await page.goBack();
+  await link(main, 'Cursor').waitFor();
+  assert.equal(await cards.count(), 1);
+  await input.fill('ChatGPT');
+  await input.press('Enter');
+  await main.getByText('没有匹配的 AI 工具').waitFor();
+  await link(main.locator('.state'), '清空筛选').click();
+  await link(main, 'ChatGPT').waitFor();
+  await page.locator('#navigation a[href="#toolbox"]').click();
+  await link(main, 'AI 工具集合').click();
+  await heading(page, 'AI 工具集合');
+}
+
 async function register(page, username) {
   await page.locator('#login-button').click();
   await button(dialog(page), '注册').click();
@@ -195,6 +255,20 @@ async function editor(page, name, fields) {
 
 async function authorChecks(page, origin) {
   const password = await register(page, 'author');
+  const main = page.locator('main');
+  await button(main, '收藏 Cursor').click();
+  await main.locator('.ai-bookmark[aria-pressed="true"]').waitFor();
+  await link(main, '只看收藏').click();
+  await main.locator('[data-saved-only]').waitFor();
+  await page.reload();
+  await link(main, 'Cursor').waitFor();
+  assert.equal(await main.locator('.ai-card').count(), 1);
+  await button(main, '收藏 Cursor').click();
+  await main.getByText('还没有收藏 AI 工具').waitFor();
+  await link(main, '提交工具').click();
+  assert.equal(await page.locator('#editor [name=tags]').inputValue(), 'AI');
+  await link(main, '取消').click();
+  await heading(page, 'AI 工具集合');
   await page.locator('#profile-button').click();
   await button(page, '编辑资料').click();
   await fill(dialog(page), { nickname: '码境作者', bio: '关注 Web 开发与开源社区', skills: '测试、前端' });
@@ -439,10 +513,10 @@ async function finishChecks(page, mailbox) {
   await main.locator('[name=sort]').selectOption('favorites');
   await page.waitForURL(/sort=favorites/);
   await link(main, '下一页').click();
-  await main.getByText(/2 \/ 2 页/).waitFor();
+  await main.getByText(/2 \/ 3 页/).waitFor();
   await page.reload();
   await link(main, '上一页').click();
-  await main.getByText(/1 \/ 2 页/).waitFor();
+  await main.getByText(/1 \/ 3 页/).waitFor();
 
   await page.locator('#profile-button').click();
   await link(main, project).click();
@@ -473,6 +547,8 @@ async function run() {
     await page.goto(origin);
     await guestChecks(page);
     console.log('通过 游客访问、登录提示、搜索空状态、加载失败重试');
+    await aiChecks(page);
+    console.log('通过 AI 工具集合、分类检索、外链、详情、刷新和返回');
     await authorChecks(page, origin);
     console.log('通过 注册、资料编辑、博客草稿与发布、工具送审、需求重试去重');
     await readerChecks(page, origin);

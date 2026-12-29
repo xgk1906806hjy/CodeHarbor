@@ -4,6 +4,8 @@
 
 ## 关系与评论
 
+[AI 工具集合](../toolbox/README.md)的书签与详情页的收藏按钮使用同一条关系。「只看收藏」按 `type=tool&tag=AI` 筛选个人收藏，取消后立即重查。游客点击书签先提示登录。
+
 | 接口 | 规则 |
 | --- | --- |
 | `POST /interactions/likes` | 使用 `targetType`、`targetId` 和布尔值 `active`，可点赞公开内容和评论 |

@@ -1,6 +1,7 @@
 const {
   fail, types, statuses, stages, requireUser, text, date, amount, choice, publicUser, authorFields, list
 } = require('./common');
+const { iconByUrl } = require('./ai-tools');
 
 const contentFrom = 'contents c JOIN users u ON u.id = c.author_id';
 const visible = "c.deleted_at IS NULL AND c.status = 'published' AND u.status = 'active'";
@@ -36,6 +37,7 @@ function contentItem(row, user) {
   if (row.type === 'blog') item.coverUrl = row.cover_url;
   if (row.type === 'tool') {
     Object.assign(item, { url: row.url, sourceUrl: row.source_url, platform: row.platform, language: row.language });
+    if (iconByUrl.has(row.url)) item.iconUrl = iconByUrl.get(row.url);
   }
   if (row.type === 'requirement') {
     Object.assign(item, { budget: row.budget, deadline: row.deadline, stage: row.stage, responded: !!row.responded });
@@ -178,11 +180,17 @@ function facets({ db, query }, isTags) {
   const field = isTags ? 'tag.value' : 'c.category';
   const source = contentFrom + (isTags ? ' JOIN json_each(c.tags) tag' : '');
   const type = query.get('type');
+  const tag = !isTags && query.get('tag');
+  const params = [];
+  if (type) params.push(choice(type, types, '内容类型'));
+  if (tag) params.push(text(tag, '标签', 24));
   return list(db, query, {
     fields: 'name', order: 'uses DESC, name COLLATE NOCASE',
     from: `(SELECT ${field} name, COUNT(*) uses FROM ${source}
-      WHERE ${visible} AND ${field}!='' ${type ? 'AND c.type=?' : ''} GROUP BY ${field} COLLATE NOCASE)`,
-    params: type ? [choice(type, types, '内容类型')] : []
+      WHERE ${visible} AND ${field}!='' ${type ? 'AND c.type=?' : ''}
+      ${tag ? 'AND EXISTS(SELECT 1 FROM json_each(c.tags) WHERE value=? COLLATE NOCASE)' : ''}
+      GROUP BY ${field} COLLATE NOCASE)`,
+    params
   }, row => row.name);
 }
 

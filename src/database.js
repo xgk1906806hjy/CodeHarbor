@@ -1,7 +1,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
-const { initCommunity, seedCommunity } = require('./community');
+const { initCommunity } = require('./community');
+const { seedCommunity, seedAiTools } = require('./community/seed');
 const { transaction } = require('./community/common');
 
 function importUsers(db, file) {
@@ -66,6 +67,9 @@ function openDatabase(dataDir, seed = false) {
           seedCommunity(db, 'harbor-editor');
         }
         db.exec('PRAGMA user_version=1');
+      }
+      if (seed && db.prepare("SELECT 1 FROM users WHERE id='harbor-editor' AND password_hash=''").get()) {
+        seedAiTools(db, 'harbor-editor');
       }
     });
     return db;
