@@ -60,15 +60,22 @@ function published(db, type, id) {
 }
 
 function keywordClause(keyword, params) {
+  const byTag = ' OR EXISTS(SELECT 1 FROM json_each(c.tags) WHERE instr(lower(value),lower(?)))';
   const byAuthor = " OR c.author_id IN (SELECT id FROM users WHERE instr(lower(username),lower(?)) OR instr(lower(nickname),lower(?)))";
   // Trigrams need at least three code points. Short tags such as JS and Go use literal substring matching.
   if ([...keyword].length < 3) {
     params.push(keyword, keyword, keyword, keyword);
-    return "(instr(lower(c.title || char(0) || c.summary || char(0) || c.body || char(0) || c.category || char(0) || c.platform || char(0) || c.language),lower(?))" +
-      " OR EXISTS(SELECT 1 FROM json_each(c.tags) WHERE instr(lower(value),lower(?)))" + byAuthor + ")";
+    return '(instr(lower(c.title || char(0) || c.summary || char(0) || c.body || char(0) || c.category || char(0) || c.platform || char(0) || c.language),lower(?))' +
+      byTag + byAuthor + ')';
   }
-  params.push('"' + keyword.replaceAll('"', '""') + '"', keyword, keyword);
-  return '(c.search_id IN (SELECT rowid FROM content_search WHERE content_search MATCH ?)' + byAuthor + ')';
+  // JSON separators and escapes must never make a phrase match across tags.
+  const decodeTags = /["\\\t\n\r]/.test(keyword);
+  const phrase = '"' + keyword.replaceAll('"', '""') + '"';
+  params.push(decodeTags ? '-tags : ' + phrase : phrase);
+  if (decodeTags) params.push(keyword);
+  params.push(keyword, keyword);
+  return '(c.search_id IN (SELECT rowid FROM content_search WHERE content_search MATCH ?)' +
+    (decodeTags ? byTag : '') + byAuthor + ')';
 }
 
 function contentList({ db, user, query }, type, scope = 'public') {

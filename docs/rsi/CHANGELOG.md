@@ -6,3 +6,4 @@
 - 支持本地任务队列、GitHub Issue 去重及认领、暂停续跑、临时工作树、回归验证和独立分支推送。
 - [首版验收任务](https://github.com/xgk1906806hjy/CodeHarbor/issues/1)与[标签搜索缺陷](https://github.com/xgk1906806hjy/CodeHarbor/issues/2)已登记。验证覆盖队列锁、任务导入、范围限制、复核阻断和重复发布保护。
 - 首次实跑拦截了内部路径错误的候选用例。明确内部处理器与 HTTP 路径区别，增加定向失败后的有限纠正、TAP 结果检查、启动分支与远端认领复核、评论去重和暂停状态恢复。
+- [#2](https://github.com/xgk1906806hjy/CodeHarbor/issues/2) 第二次候选的 3 个新增用例在旧实现中 2 个失败，修复后 3 个全部通过。执行器通过 43 个 Node 用例及浏览器验收后推送 `76e9218`，已核对远端并回填 Issue。

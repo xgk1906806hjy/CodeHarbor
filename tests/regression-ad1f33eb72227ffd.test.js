@@ -35,6 +35,19 @@ test('短关键词不匹配标签 JSON 的逗号和方括号', t => {
   }
 });
 
+test('带引号、反斜杠的长关键词按实际文本检索，不能跨标签命中', t => {
+  const { post, guest } = fixture(t);
+  create(post);
+  const literal = create(post, { tags: ['A"B', 'A\\B'] });
+  const inText = create(post, { body: '这里包含 "DOM" 字面内容' });
+  for (const keyword of ['A"B', 'A\\B']) {
+    assert.deepEqual(search(guest, { keyword }), [literal.id]);
+  }
+  assert.deepEqual(search(guest, { keyword: '"DOM"' }), [inText.id]);
+  assert.deepEqual(search(guest, { keyword: 'M","U' }), []);
+  assert.deepEqual(search(guest, { keyword: '["DOM' }), []);
+});
+
 test('正文和真实标签中的特殊字符仍按字面命中', t => {
   const {post, guest} = fixture(t);
   const plain = create(post);

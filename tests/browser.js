@@ -13,6 +13,7 @@ if (!['auto', 'chrome', 'msedge', 'chromium', 'firefox'].includes(engine)) throw
 const output = join(__dirname, '..', 'output', 'playwright', engine === 'auto' ? '' : engine);
 const screens = [[1440, 960], [1280, 800], [1024, 768], [768, 1024], [390, 844]];
 const errors = [];
+let checkingExpiredSession = false;
 const adminEmail = 'moderator@example.test';
 const article = '端到端测试的实践笔记';
 const tool = '码境文档检查器';
@@ -43,6 +44,7 @@ function monitor(page) {
     if (!URL.canParse(url)) return false;
     const path = new URL(url).pathname;
     return (path === '/api/v1/auth/me' && details.includes('401')) ||
+      (checkingExpiredSession && path === '/api/v1/blogs' && details.includes('401')) ||
       (path === '/api/v1/blogs' && details.includes('503')) ||
       (path === '/api/v1/requirements' && details.includes('ERR_FAILED'));
   };
@@ -159,6 +161,7 @@ async function register(page, username) {
   await submitDialog(page);
   await dialog(page).waitFor({ state: 'hidden' });
   await page.locator('#profile-button').waitFor();
+  return password;
 }
 
 async function logout(page) {
@@ -191,7 +194,7 @@ async function editor(page, name, fields) {
 }
 
 async function authorChecks(page, origin) {
-  await register(page, 'author');
+  const password = await register(page, 'author');
   await page.locator('#profile-button').click();
   await button(page, '编辑资料').click();
   await fill(dialog(page), { nickname: '码境作者', bio: '关注 Web 开发与开源社区', skills: '测试、前端' });
@@ -202,6 +205,20 @@ async function authorChecks(page, origin) {
   const form = await editor(page, '写博客', { title: article });
   await button(form, '发布博客').click();
   await form.getByText('请选择或输入分类').waitFor();
+  // A stale editor must retain input for its original author and wait for an explicit retry.
+  checkingExpiredSession = true;
+  await page.context().clearCookies();
+  const denied = page.waitForResponse(response => response.url() === origin + '/api/v1/blogs' &&
+    response.request().method() === 'POST' && response.status() === 401);
+  await button(form, '保存草稿').click();
+  await denied;
+  await fill(dialog(page), { identifier: 'author', password });
+  await submitDialog(page);
+  await dialog(page).waitFor({ state: 'hidden' });
+  checkingExpiredSession = false;
+  assert.equal(await form.locator('[name=title]').inputValue(), article);
+  const own = await page.request.get(origin + '/api/v1/blogs?mine=1');
+  assert.equal((await own.json()).data.total, 0);
   await button(form, '保存草稿').click();
   await heading(page, article);
   await page.locator('.reading .draft').waitFor();
