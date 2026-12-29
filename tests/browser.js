@@ -91,7 +91,7 @@ async function layouts(page, name, capture = []) {
 async function search(page, keyword) {
   const field = page.getByRole('searchbox', { name: '搜索博客、工具和需求' });
   await field.fill(keyword);
-  await field.press('Enter');
+  await page.keyboard.press('Enter');
   await heading(page, '全站搜索');
 }
 
@@ -164,6 +164,7 @@ async function aiChecks(page) {
   await dialog(page).getByText('登录码境').waitFor();
   await button(dialog(page), '关闭').click();
   await link(main, '编程开发').click();
+  await main.locator('.ai-filters [aria-current="page"]').filter({ hasText: '编程开发' }).waitFor();
   await link(main, 'Cursor').waitFor();
   assert.equal(await cards.count(), 4);
   const cursor = cards.filter({ has: link(page, 'Cursor') });
@@ -520,7 +521,8 @@ async function finishChecks(page, mailbox) {
 
   await page.locator('#profile-button').click();
   await link(main, project).click();
-  await button(main, '删除').click();
+  await main.locator('.reading .closed').waitFor();
+  await button(main.locator('.reading'), '删除').click();
   await button(dialog(page), '确认删除需求').click();
   await heading(page, '码境作者');
   assert.equal(await link(main, project).count(), 0);
