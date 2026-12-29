@@ -12,7 +12,33 @@ function profile({ db, user }, id) {
     WHERE i.action='follows' AND i.target_id=? AND u.status='active'`).get(id).total;
   const following = !!db.prepare("SELECT 1 FROM interactions WHERE action='follows' AND target_id=? AND user_id=?")
     .get(id, user?.id ?? null);
-  return { user: owner, following, stats };
+  const recognition = db.prepare(`SELECT
+    COUNT(*) FILTER (WHERE i.action='likes') likes,
+    COUNT(*) FILTER (WHERE i.action='favorites') favorites
+    FROM ${contentFrom}
+    JOIN interactions i ON i.target_id=c.id AND i.target_type=c.type
+    JOIN users contributor ON contributor.id=i.user_id
+    WHERE ${visible} AND c.author_id=? AND contributor.status='active'
+      AND i.user_id<>c.author_id AND i.action IN ('likes','favorites')`).get(id);
+  const sources = {
+    blogs: stats.blogs * 10,
+    tools: stats.tools * 10,
+    requirements: stats.requirements * 5,
+    likes: recognition.likes,
+    favorites: recognition.favorites
+  };
+  const points = Object.values(sources).reduce((total, value) => total + value, 0);
+  const total = stats.blogs + stats.tools + stats.requirements;
+  const badges = [];
+  if (total > 0) badges.push('first');
+  if (stats.blogs > 0 && stats.tools > 0 && stats.requirements > 0) badges.push('versatile');
+  if (recognition.likes + recognition.favorites >= 10) badges.push('recognized');
+  const contribution = {
+    total, sources, points,
+    level: points >= 100 ? 4 : points >= 50 ? 3 : points >= 10 ? 2 : 1,
+    badges
+  };
+  return { user: owner, following, stats, contribution };
 }
 
 function personal(ctx, tab) {

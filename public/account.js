@@ -109,7 +109,24 @@ export function followButton(user, following) {
     aria-pressed="${Boolean(following)}">${following ? '取消关注' : '关注作者'}</button>`;
 }
 
-function profileHeader({ user, stats, following }, privateView) {
+function contributionSummary(contribution) {
+  const { total, points, level, sources, badges } = contribution;
+  const names = { first: '首发', versatile: '三类作品齐全', recognized: '十次认可' };
+  return `<div class="meta" aria-label="贡献统计">
+    <span><b>${total}</b> 有效公开贡献</span><span><b>${points}</b> 积分</span><span>等级 <b>${level}</b></span>
+  </div>
+  <p>勋章：${badges.length ? badges.map(id => esc(names[id])).join('、') : '暂无勋章'}</p>
+  <details>
+    <summary>积分来源与等级、勋章规则</summary>
+    <p>博客 ${sources.blogs} 分，工具 ${sources.tools} 分，需求 ${sources.requirements} 分；获赞 ${sources.likes} 分，获收藏 ${sources.favorites} 分。</p>
+    <p>每篇公开博客、工具各 10 分，每条公开需求 5 分；作品获得其他启用账号的每次有效点赞、收藏各 1 分。</p>
+    <p>等级阈值：1 级 0 分、2 级 10 分、3 级 50 分、4 级 100 分。</p>
+    <p>首发：至少一件有效公开作品；三类作品齐全：博客、工具、需求各至少一件；十次认可：有效获赞与收藏合计至少 10 次。</p>
+    <p>草稿、待审、隐藏、驳回、删除和停用作者的作品不计分。自身互动不计分；重复请求不累加，取消互动扣除对应分数，再次互动只恢复该分数。内容或账号恢复后重新计算，等级与勋章随当前有效贡献变化。</p>
+  </details>`;
+}
+
+function profileHeader({ user, stats, following, contribution }, privateView) {
   const controls = privateView
     ? `<button class="btn primary" data-action="profile">编辑资料</button>
       <a class="btn" href="#user/${segment(user.id)}">公开主页</a>
@@ -129,6 +146,7 @@ function profileHeader({ user, stats, following }, privateView) {
         <span><b>${stats.blogs}</b> 博客</span><span><b>${stats.tools}</b> 工具</span><span><b>${stats.requirements}</b> 需求</span>
         <span><b data-followers>${stats.followers}</b> 粉丝</span><span><b>${stats.following}</b> 关注</span>
       </div>
+      ${contributionSummary(contribution)}
     </div>
     <div class="actions">${controls}</div>
   </section>`;
