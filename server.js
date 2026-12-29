@@ -1,249 +1,106 @@
-const http = require('http');
-const fs = require('fs');
-const path = require('path');
-const crypto = require('crypto');
-const url = require('url');
+const http = require('node:http');
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
+const { openDatabase } = require('./src/database');
+const { resetDelivery } = require('./src/mail');
+const { handleAuth, sessionUser, revokeSessions, digest } = require('./src/auth');
+const { handleCommunity } = require('./src/community');
+const { transaction, fail } = require('./src/community/common');
+const { serveStatic, readBody, send, rateLimiter } = require('./src/http');
 
-const root = __dirname;
-const runtimeDir = path.resolve(process.env.CODEHARBOR_DATA_DIR || path.join(root, '.runtime'));
-const usersFile = path.join(runtimeDir, 'auth-users.json');
-const sessions = new Map();
-const requestLimits = new Map();
-const sessionLifetime = 7 * 24 * 60 * 60;
-const limitWindow = 60_000;
-const maxBodyBytes = 16 * 1024;
-const cookieName = 'codeharbor_session';
-const port = Number(process.env.CODEHARBOR_PORT || 4173);
-const staticTypes = {
-  '.html': 'text/html; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.js': 'application/javascript; charset=utf-8',
-  '.svg': 'image/svg+xml'
-};
-
-fs.mkdirSync(runtimeDir, { recursive: true });
-if (!fs.existsSync(usersFile)) fs.writeFileSync(usersFile, '[]', 'utf8');
-
-function readUsers() {
-  const users = JSON.parse(fs.readFileSync(usersFile, 'utf8').replace(/^\uFEFF/, ''));
-  if (!Array.isArray(users)) throw new Error('Invalid user store');
-  return users;
-}
-
-function writeUsers(users) {
-  const pendingFile = `${usersFile}.${process.pid}.tmp`;
-  fs.writeFileSync(pendingFile, JSON.stringify(users, null, 2), { encoding: 'utf8', mode: 0o600 });
-  fs.renameSync(pendingFile, usersFile);
-}
-
-function hashPassword(password, salt) {
-  return crypto.scryptSync(password, salt, 64).toString('hex');
-}
-
-function createPassword(password) {
-  const salt = crypto.randomBytes(16).toString('hex');
-  return { salt, hash: hashPassword(password, salt) };
-}
-
-const dummyPassword = createPassword(crypto.randomBytes(16).toString('hex'));
-
-function samePassword(password, user) {
-  const salt = user ? user.passwordSalt : dummyPassword.salt;
-  const expected = user ? user.passwordHash : dummyPassword.hash;
-  const hash = hashPassword(password, salt);
-  return crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(expected, 'hex'));
-}
-
-function sessionToken(request) {
-  const cookie = (request.headers.cookie || '').split(';').find(part => part.trim().startsWith(`${cookieName}=`));
-  const token = cookie && cookie.trim().slice(cookieName.length + 1);
-  return /^[a-f0-9]{64}$/.test(token || '') ? token : null;
-}
-
-function sessionCookie(token, maxAge) {
-  return `${cookieName}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}`;
-}
-
-function startSession(request, user) {
-  sessions.delete(sessionToken(request));
-  const token = crypto.randomBytes(32).toString('hex');
-  sessions.set(token, { userId: user.id, expiresAt: Date.now() + sessionLifetime * 1000 });
-  return { 'Set-Cookie': sessionCookie(token, sessionLifetime) };
-}
-
-function allowRequest(request, response, scope, maximum) {
-  const now = Date.now();
-  const key = `${scope}:${request.socket.remoteAddress}`;
-  let limit = requestLimits.get(key);
-  if (!limit || limit.expiresAt <= now) {
-    limit = { count: 0, expiresAt: now + limitWindow };
-    requestLimits.set(key, limit);
+function community(ctx) {
+  const { user, db, method, path: route, request, body } = ctx;
+  const key = request.headers['idempotency-key'];
+  if (!user || method !== 'POST' || !key ||
+      !/^\/(?:blogs|tools|requirements|comments|reports|requirements\/[^/]+\/responses)$/.test(route)) {
+    return handleCommunity(ctx);
   }
-  if (limit.count >= maximum) {
-    sendError(response, 429, '尝试次数过多，请稍后再试', { 'Retry-After': Math.ceil((limit.expiresAt - now) / 1000) });
-    return false;
-  }
-  limit.count += 1;
-  return true;
-}
-
-const pruneExpired = setInterval(() => {
-  const now = Date.now();
-  for (const entries of [sessions, requestLimits]) {
-    for (const [key, entry] of entries) {
-      if (entry.expiresAt <= now) entries.delete(key);
+  if (!/^[a-zA-Z0-9_.:-]{8,128}$/.test(key)) fail(400, '提交标识格式不正确');
+  const fingerprint = digest(route + '\n' + JSON.stringify(body));
+  return transaction(db, () => {
+    const previous = db.prepare('SELECT * FROM request_keys WHERE user_id=? AND key=?').get(user.id, key);
+    if (previous && previous.expires_at > Date.now()) {
+      if (previous.fingerprint !== fingerprint) fail(409, '请勿重复使用相同标识提交不同的内容');
+      return JSON.parse(previous.result);
     }
-  }
-}, limitWindow);
-pruneExpired.unref();
-
-function publicUser(user) {
-  return { id: user.id, username: user.username, email: user.email, createdAt: user.createdAt };
-}
-
-function sendJson(response, status, body, headers = {}) {
-  const payload = JSON.stringify(body);
-  response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers });
-  response.end(payload);
-}
-
-function sendError(response, status, message, headers) {
-  sendJson(response, status, { code: `AUTH_${status}`, message }, headers);
-}
-
-function readBody(request) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    let size = 0;
-    request.on('data', chunk => {
-      size += chunk.length;
-      if (size <= maxBodyBytes) chunks.push(chunk);
-      else reject(413);
-    });
-    request.on('end', () => {
-      if (size > maxBodyBytes) return;
-      try {
-        const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-        if (!body || typeof body !== 'object' || Array.isArray(body)) return reject(400);
-        resolve(body);
-      } catch {
-        reject(400);
-      }
-    });
-    request.on('error', () => reject(400));
+    const data = handleCommunity(ctx);
+    if (data !== undefined) {
+      db.prepare('INSERT OR REPLACE INTO request_keys VALUES(?,?,?,?,?)')
+        .run(user.id, key, fingerprint, JSON.stringify(data), Date.now() + 86400000);
+    }
+    return data;
   });
 }
 
-function sessionUser(request) {
-  const token = sessionToken(request);
-  const session = sessions.get(token);
-  if (!session) return null;
-  if (session.expiresAt <= Date.now()) {
-    sessions.delete(token);
-    return null;
-  }
-  return readUsers().find(user => user.id === session.userId);
-}
+function createServer(options = {}) {
+  const dataDir = path.resolve(options.dataDir || process.env.CODEHARBOR_DATA_DIR || path.join(__dirname, '.runtime'));
+  const publicOrigin = options.origin || process.env.CODEHARBOR_ORIGIN;
+  const origin = publicOrigin ? new URL(publicOrigin).origin : null;
+  const secure = Boolean(origin?.startsWith('https://'));
+  const deliverReset = options.deliverReset || resetDelivery(dataDir);
+  const db = openDatabase(dataDir, options.seed ?? false);
+  const limits = rateLimiter();
+  const prune = () => {
+    const now = Date.now();
+    limits.prune(now);
+    for (const table of ['sessions', 'resets', 'request_keys']) {
+      db.prepare('DELETE FROM ' + table + ' WHERE expires_at<=?').run(now);
+    }
+  };
+  const timer = setInterval(prune, 60000);
+  timer.unref();
 
-async function handleApi(request, response, pathname) {
-  const action = pathname.startsWith('/api/v1/auth/') ? pathname.slice('/api/v1/auth/'.length) : '';
-  const isRegister = action === 'register';
-  if (request.method === 'POST' && ['register', 'login', 'logout'].includes(action)) {
-    const origin = request.headers.origin;
-    if (origin && origin !== `http://${request.headers.host}`) {
-      sendError(response, 403, '请从码境页面发起请求');
-      return true;
-    }
-    if (action === 'logout') {
-      sessions.delete(sessionToken(request));
-      sendJson(response, 200, { ok: true }, { 'Set-Cookie': sessionCookie('', 0) });
-      return true;
-    }
-    if (!/^application\/json(?:\s*;|$)/i.test(request.headers['content-type'] || '')) {
-      sendError(response, 415, '请提交 JSON 格式的请求');
-      return true;
-    }
-    if (!allowRequest(request, response, action, isRegister ? 8 : 12)) return true;
-    let body;
+  const server = http.createServer(async (request, response) => {
+    const requestId = randomUUID();
+    response.setHeader('X-Request-Id', requestId);
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    response.setHeader('Referrer-Policy', 'no-referrer');
+    response.setHeader('X-Frame-Options', 'DENY');
     try {
-      body = await readBody(request);
-    } catch (status) {
-      sendError(response, status, status === 413 ? '请求内容太长' : '请求格式不正确');
-      return true;
+      const url = new URL(request.url, 'http://localhost');
+      if (!url.pathname.startsWith('/api/')) return serveStatic(request, response, url.pathname);
+      if (!url.pathname.startsWith('/api/v1/')) fail(404, '接口不存在');
+      const route = url.pathname.slice('/api/v1'.length);
+      const method = request.method;
+      const body = await readBody(request, route, origin || 'http://' + request.headers.host);
+      const user = sessionUser(db, request);
+      const expectedUser = request.headers['x-codeharbor-user'];
+      if (method !== 'GET' && expectedUser) {
+        if (!user) fail(401, '登录已失效，请重新登录');
+        if (user.id !== expectedUser) fail(409, '登录账号已切换，请刷新后再操作');
+      }
+      limits.check(request, response, route, user);
+      const ctx = {
+        db, method, path: route, query: url.searchParams, body, user, request, response,
+        secure, deliverReset, adminEmail: options.adminEmail, revokeSessions: id => revokeSessions(db, id)
+      };
+      const auth = route.startsWith('/auth/') || (route === '/users/me' && method === 'PATCH');
+      const data = auth ? await handleAuth(ctx) : community(ctx);
+      if (data === undefined) fail(404, '接口不存在');
+      const created = method === 'POST' && /^\/(?:auth\/register|blogs|tools|requirements|reports|comments|requirements\/[^/]+\/responses)$/.test(route);
+      send(response, created ? 201 : 200, data);
+    } catch (error) {
+      request.resume();
+      const status = Number.isInteger(error.status) && error.status >= 400 && error.status < 600 ? error.status : 500;
+      if (status === 500) console.error('请求失败', requestId, error.code || error.name);
+      if (!response.headersSent) send(response, status, null, status === 500 ? '服务器暂时无法处理请求' : error.message);
     }
-    const { password } = body;
-    if (isRegister) {
-      const username = typeof body.username === 'string' ? body.username.trim() : '';
-      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
-      if (!/^[\w\u4e00-\u9fa5-]{2,24}$/.test(username) || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || typeof password !== 'string' || password.length < 6 || password.length > 128) {
-        sendError(response, 400, '请填写有效的用户名、邮箱和 6–128 位密码');
-        return true;
-      }
-      const users = readUsers();
-      if (users.some(user => user.username.toLowerCase() === username.toLowerCase() || user.email === email)) {
-        sendError(response, 409, '用户名或邮箱已被使用');
-        return true;
-      }
-      const { salt, hash } = createPassword(password);
-      const user = { id: `user_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`, username, email, passwordSalt: salt, passwordHash: hash, createdAt: new Date().toISOString() };
-      users.push(user);
-      writeUsers(users);
-      sendJson(response, 201, { user: publicUser(user) }, startSession(request, user));
-    } else {
-      const identifier = typeof body.identifier === 'string' ? body.identifier.trim().toLowerCase() : '';
-      if (!identifier || typeof password !== 'string' || !password) {
-        sendError(response, 400, '请输入用户名或邮箱和密码');
-        return true;
-      }
-      const user = readUsers().find(item => item.username.toLowerCase() === identifier || item.email === identifier);
-      if (!samePassword(password, user) || !user) {
-        sendError(response, 401, '账号或密码不正确');
-        return true;
-      }
-      sendJson(response, 200, { user: publicUser(user) }, startSession(request, user));
-    }
-    return true;
-  }
-
-  if (request.method === 'GET' && action === 'me') {
-    const user = sessionUser(request);
-    if (!user) { sendError(response, 401, '未登录'); return true; }
-    sendJson(response, 200, { user: publicUser(user) });
-    return true;
-  }
-
-  if (pathname.startsWith('/api/')) {
-    sendError(response, 404, '接口不存在');
-    return true;
-  }
-  return false;
+  });
+  server.on('close', () => { clearInterval(timer); db.close(); });
+  return server;
 }
 
-function serveStatic(request, response, pathname) {
-  const asset = pathname === '/' ? '/index.html' : pathname === '/designs/' ? '/designs/index.html' : pathname;
-  const isPublic = ['/index.html', '/app.js', '/styles.css'].includes(asset) || /^\/designs\/[a-z0-9-]+\.(html|css|js|svg)$/i.test(asset);
-  if (!isPublic || !['GET', 'HEAD'].includes(request.method)) {
-    response.writeHead(404).end('Not Found');
-    return;
-  }
-  const filePath = path.join(root, asset.slice(1));
-  fs.stat(filePath, (error, stats) => {
-    if (error || !stats.isFile()) { response.writeHead(404); response.end('Not Found'); return; }
-    response.writeHead(200, { 'Content-Type': staticTypes[path.extname(filePath)], 'X-Content-Type-Options': 'nosniff' });
-    if (request.method === 'HEAD') response.end();
-    else fs.createReadStream(filePath).on('error', () => response.destroy()).pipe(response);
+if (require.main === module) {
+  const port = Number(process.env.CODEHARBOR_PORT || 4173);
+  const demo = process.argv.includes('--demo');
+  if (demo && process.env.NODE_ENV === 'production') throw new Error('生产环境不得启用演示模式');
+  const seed = demo || process.env.CODEHARBOR_SEED === '1';
+  const dataDir = demo ? path.join(__dirname, '.runtime/demo') : undefined;
+  const deliverReset = demo ? resetDelivery(dataDir, true) : undefined;
+  const server = createServer({ seed, dataDir, deliverReset });
+  server.listen(port, '127.0.0.1', () => {
+    console.log('码境已启动 http://127.0.0.1:' + server.address().port);
   });
 }
 
-const server = http.createServer(async (request, response) => {
-  const pathname = url.parse(request.url).pathname;
-  try {
-    if (!(await handleApi(request, response, pathname))) serveStatic(request, response, pathname);
-  } catch {
-    sendError(response, 500, '服务器暂时无法处理请求');
-  }
-});
-
-server.listen(port, '127.0.0.1', () => {
-  console.log(`CodeHarbor server running at http://localhost:${server.address().port}`);
-});
+module.exports = { createServer };

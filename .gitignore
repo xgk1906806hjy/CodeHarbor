@@ -1,5 +1,10 @@
 # Runtime data and local secrets
 .runtime/
+output/
+.playwright-cli/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
 *.log
 *.tmp
 *.pid

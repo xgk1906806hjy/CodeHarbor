@@ -1,0 +1,24 @@
+{
+  "name": "codeharbor",
+  "version": "1.0.0",
+  "private": true,
+  "description": "码境开发者社区",
+  "license": "MIT",
+  "engines": { "node": ">=24.0.0" },
+  "scripts": {
+    "start": "node server.js",
+    "demo": "node server.js --demo",
+    "admin": "node scripts/admin.js",
+    "test": "node --test tests/*.test.js",
+    "test:browser": "node tests/browser.js",
+    "verify": "npm test && npm run test:browser",
+    "rsi": "node scripts/rsi.js"
+  },
+  "dependencies": {
+    "markdown-it": "15.2.2",
+    "nodemailer": "11.4.1"
+  },
+  "devDependencies": {
+    "playwright": "1.66.1"
+  }
+}

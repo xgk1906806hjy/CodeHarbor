@@ -13,6 +13,7 @@
 - moderation：审核、举报和内容治理。
 - profile：个人资料和个人主页。
 - admin：管理员后台。
+- [rsi](rsi/README.md) 记录 CLI 调研、Issue 领取、开发、验证及分支推送。参阅[变更记录](rsi/CHANGELOG.md)。
 
 ## AI 修改规则
 修改某个功能前先读取该目录两个文件；完成后更新 CHANGELOG.md。跨功能修改需要同步更新所有受影响目录。
