@@ -16,10 +16,11 @@ const contentFields = `c.*, ${authorFields},
     WHERE action='favorites' AND target_type=c.type AND target_id=c.id) AS favorite_count,
   EXISTS(SELECT 1 FROM interactions WHERE user_id=? AND action='likes' AND target_type=c.type AND target_id=c.id) AS liked,
   EXISTS(SELECT 1 FROM interactions WHERE user_id=? AND action='favorites' AND target_type=c.type AND target_id=c.id) AS favorited,
+  EXISTS(SELECT 1 FROM requirement_watches WHERE user_id=? AND content_id=c.id) AS watching,
   EXISTS(SELECT 1 FROM requirement_responses WHERE author_id=? AND content_id=c.id) AS responded`;
 
 function viewerParams(user) {
-  return Array(3).fill(user?.id ?? null);
+  return Array(4).fill(user?.id ?? null);
 }
 
 function contentItem(row, user) {
@@ -40,7 +41,10 @@ function contentItem(row, user) {
     if (iconByUrl.has(row.url)) item.iconUrl = iconByUrl.get(row.url);
   }
   if (row.type === 'requirement') {
-    Object.assign(item, { budget: row.budget, deadline: row.deadline, stage: row.stage, responded: !!row.responded });
+    Object.assign(item, {
+      budget: row.budget, budgetMax: row.budget_max, deadline: row.deadline, stage: row.stage,
+      responded: !!row.responded, watching: !!row.watching
+    });
   }
   return item;
 }
@@ -108,6 +112,10 @@ function contentList({ db, user, query }, type, scope = 'public') {
     source += ' JOIN requirement_responses r ON r.content_id=c.id';
     filter('r.author_id=?', requireUser(user));
     order = 'r.created_at DESC';
+  } else if (scope === 'watching') {
+    source += " JOIN requirement_watches w ON w.content_id=c.id AND c.type='requirement'";
+    filter('w.user_id=?', requireUser(user));
+    order = 'w.created_at DESC, w.rowid DESC';
   }
   if (query.get('following') === '1') {
     filter("c.author_id IN (SELECT target_id FROM interactions WHERE user_id=? AND action='follows')", requireUser(user));
@@ -135,7 +143,7 @@ function contentList({ db, user, query }, type, scope = 'public') {
   const min = budget('minBudget');
   const max = budget('maxBudget');
   if (min !== null && max !== null && min > max) fail(400, '最低预算不能高于最高预算');
-  if (min !== null) filter("c.type='requirement' AND c.budget>=?", min);
+  if (min !== null) filter("c.type='requirement' AND c.budget_max>=?", min);
   if (max !== null) filter("c.type='requirement' AND c.budget<=?", max);
   const from = date(query.get('from') || '', '起始');
   const to = date(query.get('to') || '', '结束');
@@ -164,11 +172,43 @@ function contentList({ db, user, query }, type, scope = 'public') {
   }, row => contentItem(row, user));
 }
 
-function home({ db, user }) {
-  const top = (type, options) => contentList({ db, user, query: new URLSearchParams({ pageSize: 4, ...options }) }, type);
-  const blogs = top('blog', { sort: 'hot' });
-  const tools = top('tool', { sort: 'hot' });
-  const requirements = top('requirement', { sort: 'latest', stage: 'open' });
+// Recompute from currently public content so that hiding an article also removes its influence.
+function interests(db, user) {
+  const history = db.prepare(`SELECT c.category, c.tags FROM ${contentFrom}
+    JOIN interactions i ON i.target_type=c.type AND i.target_id=c.id
+    WHERE ${visible} AND c.type IN ('blog','tool') AND i.user_id=? AND i.action IN ('likes','favorites')
+    GROUP BY c.id ORDER BY max(i.created_at) DESC, c.search_id DESC LIMIT 50`).all(user.id);
+  const distinct = values => JSON.stringify([...new Set(values.filter(Boolean))]);
+  return [user.id, distinct(history.map(row => row.category)), distinct(history.flatMap(row => JSON.parse(row.tags)))];
+}
+
+function home({ db, user, query }) {
+  const personalized = choice(query.get('personalized') ?? '1', ['0', '1'], '个性化选项');
+  const profile = user && personalized === '1' ? interests(db, user) : [];
+  const affinity = profile.length ? `
+    + 6 * EXISTS(SELECT 1 FROM interactions f WHERE f.user_id=? AND f.action='follows'
+      AND f.target_type='user' AND f.target_id=c.author_id)
+    + 2 * (c.category COLLATE NOCASE IN (SELECT value FROM json_each(?)))
+    + 3 * EXISTS(SELECT 1 FROM json_each(c.tags) WHERE value COLLATE NOCASE IN (SELECT value FROM json_each(?)))` : '';
+  // Bound popularity and completeness bonuses. For equal signals a week-old post scores half as much.
+  const published = 'COALESCE(c.published_at,c.created_at)';
+  const now = Date.now();
+  const recent = new Date(now - 7 * 86400000).toISOString();
+  const order = `(8.0 + min(24, like_count*3 + favorite_count*4 + comment_count*2 + min(c.views,150)/30.0)
+    + 2 * EXISTS(SELECT 1 FROM interactions i JOIN users a ON a.id=i.user_id AND a.status='active'
+      WHERE i.target_type=c.type AND i.target_id=c.id AND i.action IN ('likes','favorites') AND i.created_at>=?)
+    + min(length(c.body),400)/200.0 + (length(trim(c.summary))>0) + min(json_array_length(c.tags),2)*0.5
+    ${affinity}) / (1 + max(0, julianday(?) - julianday(${published})) / 7.0) DESC,
+    ${published} DESC, c.search_id DESC`;
+  const recommend = type => list(db, new URLSearchParams({ pageSize: 4 }), {
+    fields: contentFields, fieldParams: viewerParams(user), from: `${contentFrom} WHERE ${visible} AND c.type=?`,
+    params: [type], order, orderParams: [recent, ...profile, new Date(now).toISOString()]
+  }, row => contentItem(row, null)); // Keep viewer flags, omit even the viewer's own moderation notes.
+  const blogs = recommend('blog');
+  const tools = recommend('tool');
+  const requirements = contentList({
+    db, user, query: new URLSearchParams({ pageSize: 4, sort: 'latest', stage: 'open' })
+  }, 'requirement');
   const users = db.prepare("SELECT COUNT(*) AS total FROM users WHERE status='active'").get().total;
   return {
     blogs: blogs.items, tools: tools.items, requirements: requirements.items,

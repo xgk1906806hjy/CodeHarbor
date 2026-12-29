@@ -24,25 +24,35 @@ function serveStatic(request, response, pathname) {
   });
 }
 
+function checkOrigin(request, origin) {
+  if (request.headers['sec-fetch-site'] === 'cross-site' ||
+      (request.headers.origin && request.headers.origin !== origin)) fail(403, '请从码境页面发起请求');
+}
+
+async function readBytes(request, limit, message = '请求内容太长') {
+  if (Number(request.headers['content-length']) > limit) fail(413, message);
+  const chunks = [];
+  let bytes = 0;
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    bytes += chunk.length;
+    if (bytes > limit) fail(413, message);
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks, bytes);
+}
+
 async function readBody(request, route, origin) {
   if (request.method === 'GET') return {};
   if (!['POST', 'PATCH', 'DELETE'].includes(request.method)) fail(405, '请求方式不支持');
-  if (request.headers['sec-fetch-site'] === 'cross-site' ||
-      (request.headers.origin && request.headers.origin !== origin)) fail(403, '请从码境页面发起请求');
+  checkOrigin(request, origin);
   const limit = route.startsWith('/auth/') ? 16384 : 512 * 1024;
   const size = Number(request.headers['content-length']);
   if (size > limit) fail(413, '请求内容太长');
   if (!request.headers['transfer-encoding'] && !size) return {};
   if (!/^application\/json(?:\s*;|$)/i.test(request.headers['content-type'] || '')) fail(415, '请提交 JSON 格式的请求');
-  const chunks = [];
-  let bytes = 0;
-  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
-    bytes += chunk.length;
-    if (bytes > limit) fail(413, '请求内容太长');
-    chunks.push(chunk);
-  }
+  const bytes = await readBytes(request, limit);
   let data;
-  try { data = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+  try { data = JSON.parse(bytes.toString('utf8')); }
   catch { fail(400, '请求格式不正确'); }
   if (!data || Array.isArray(data) || typeof data !== 'object') fail(400, '请提交 JSON 对象');
   return data;
@@ -57,7 +67,7 @@ function send(response, status, data, message = 'ok') {
 function rateLimiter() {
   const limits = new Map();
   const thresholds = new Map([['/auth/register', 8], ['/auth/login', 12], ['/auth/forgot-password', 5],
-    ['/auth/reset-password', 8], ['/reports', 12], ['/comments', 40]]);
+    ['/auth/reset-password', 8], ['/reports', 12], ['/comments', 40], ['/media', 12]]);
   return {
     prune(now) {
       for (const [key, item] of limits) if (item.expires <= now) limits.delete(key);
@@ -80,4 +90,4 @@ function rateLimiter() {
   };
 }
 
-module.exports = { serveStatic, readBody, send, rateLimiter };
+module.exports = { serveStatic, readBody, checkOrigin, readBytes, send, rateLimiter };

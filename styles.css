@@ -228,6 +228,7 @@ input:focus, textarea:focus, select:focus {
 }
 .stats > * + * { border-left: 1px solid var(--line); }
 .stats strong { font-size: 25px; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+.recommendation-mode { color: var(--muted); font-size: 13px; gap: 2px 12px; }
 .home-grid, .reading-grid {
   display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(295px, 1fr);
   align-items: start; gap: var(--space);
@@ -384,6 +385,18 @@ input:focus, textarea:focus, select:focus {
 .preview { padding: 12px 17px; background: #f9fbff; border-radius: 8px; border: 1px solid var(--line); }
 .preview > h2 { display: block; margin-bottom: 10px; color: var(--muted); font-size: 13px; font-weight: 500; }
 .editor-actions { justify-content: flex-end; }
+.upload-field { display: grid; gap: 9px; min-width: 0; }
+.stack .upload-button { position: relative; display: inline-flex; cursor: pointer; color: var(--brand-dark); }
+.upload-button input {
+  position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; padding: 0;
+  opacity: 0; cursor: pointer;
+}
+.upload-button:focus-within { outline: 3px solid #86acff; outline-offset: 2px; }
+.upload-button:has(:disabled) { opacity: .55; cursor: progress; }
+.upload-status { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.upload-status progress { width: 76px; height: 9px; accent-color: var(--brand); }
+.image-preview { width: 80px; height: 50px; object-fit: cover; border-radius: 6px; }
+.image-preview[data-preview="avatar"] { width: 44px; height: 44px; border-radius: 50%; }
 .markdown {
   color: #2b3850; font-size: 16px; line-height: 1.95; margin: 25px 0;
   display: flow-root; overflow-wrap: anywhere; min-width: 0;

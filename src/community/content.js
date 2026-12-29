@@ -1,6 +1,8 @@
 const { randomUUID } = require('node:crypto');
 const { fail, requireUser, stages, text, choice, date, amount, link, notify, list, authorFields, publicUser } = require('./common');
 const { readContent, published, contentList, visible, contentFrom } = require('./queries');
+const { imageLink, bindContentMedia } = require('../media');
+const defaultReview = require('./blog-review').blogReview();
 
 function tags(value) {
   if (!Array.isArray(value) || value.length > 10) fail(400, '最多添加 10 个标签');
@@ -35,7 +37,6 @@ function fields(type, body, current, status) {
     summary, body: description, category: text(input.category, '分类', 32, submitting),
     tags: tags(input.tags === undefined ? [] : input.tags), status
   };
-  if (type === 'blog') values.cover_url = link(input.coverUrl, '封面');
   if (type === 'tool') {
     values.url = link(input.url, '工具链接', submitting);
     values.source_url = link(input.sourceUrl, '源码链接');
@@ -44,31 +45,60 @@ function fields(type, body, current, status) {
   }
   if (type === 'requirement') {
     values.budget = amount(input.budget === undefined ? 0 : input.budget);
+    // A legacy client sending only budget sets a fixed price. Unrelated edits retain the range.
+    const max = body.budget === undefined ? input.budgetMax : body.budgetMax;
+    values.budget_max = amount(max === undefined ? values.budget : max);
+    if (values.budget > values.budget_max) fail(400, '最低预算不能高于最高预算');
+    if (!values.budget && values.budget_max) fail(400, '面议不能设置最高预算，请填写最低预算');
     values.deadline = date(input.deadline === undefined ? '' : input.deadline, '截止');
     values.stage = nextStage(body.stage, current, status);
   }
   return values;
 }
 
-function saveContent({ db, body, user }, type, current) {
+function notifyWatchers(db, id, values, now) {
+  const label = { discussing: '沟通中', completed: '已完成', closed: '已关闭' }[values.stage];
+  const message = '你关注的需求《' + values.title + '》状态已更新为“' + label + '”';
+  db.prepare(`INSERT INTO notifications (id,user_id,target_type,target_id,message,created_at,kind)
+    SELECT lower(hex(randomblob(16))),w.user_id,'requirement',c.id,?,?,'requirement-stage'
+    FROM ${contentFrom} JOIN requirement_watches w ON w.content_id=c.id
+    JOIN users watcher ON w.user_id=watcher.id AND watcher.status='active'
+    WHERE c.id=? AND ${visible}`).run(message, now, id);
+}
+
+function saveContent(ctx, type, current) {
+  const { db, body, user, reviewBlog = defaultReview } = ctx;
   const authorId = requireUser(user);
-  const status = nextStatus(type, body.publish, current);
-  const values = fields(type, body, current, status);
+  const proposed = nextStatus(type, body.publish, current);
+  if (type === 'requirement' && current && body.stage === current.stage && Object.keys(body).length === 1) return current;
+  const values = fields(type, body, current, proposed);
+  if (type === 'blog') {
+    const cover = Object.hasOwn(body, 'coverUrl') ? body.coverUrl : current?.coverUrl;
+    values.cover_url = imageLink(ctx, 'cover', cover, '封面');
+    // Inspect the merged, validated article, including partial updates and draft publication.
+    if (proposed === 'published' || proposed === 'pending') {
+      values.moderation_note = reviewBlog(values);
+      if (values.moderation_note) values.status = 'pending';
+    }
+  }
+  const status = values.status;
   const now = new Date().toISOString();
   const id = current?.id ?? randomUUID();
   values.updated_at = now;
-  if (!current || status !== current.status) values.moderation_note = '';
+  if (!current || status !== current.status) values.moderation_note ??= '';
   if (status === 'published' && current?.status !== 'published') values.published_at = now;
   if (current) {
     // Column names originate exclusively from fields() above.
     const changes = Object.keys(values).map(column => column + '=?').join(', ');
     db.prepare('UPDATE contents SET ' + changes + ' WHERE id=? AND author_id=?').run(...Object.values(values), id, authorId);
+    if (type === 'requirement' && current.stage !== values.stage) notifyWatchers(db, id, values, now);
   } else {
     Object.assign(values, { id, author_id: authorId, type, created_at: now });
     const columns = Object.keys(values);
     db.prepare('INSERT INTO contents (' + columns.join(',') + ') VALUES (' + columns.map(() => '?').join(',') + ')')
       .run(...Object.values(values));
   }
+  bindContentMedia(ctx, id, values);
   return readContent(db, type, id, user);
 }
 
@@ -117,7 +147,7 @@ function relatedBlogs(ctx, item) {
       FROM ${contentFrom}
       WHERE ${visible} AND c.type = 'blog' AND c.id != ?
     )
-    WHERE shared_tags > 0 OR (? != '' AND category = ?)
+    WHERE shared_tags > 0 OR (? != '' AND category = ? COLLATE NOCASE)
     ORDER BY shared_tags DESC, published_time DESC, search_id DESC
     LIMIT 4
   `).all(JSON.stringify(item.tags), item.id, item.category, item.category);

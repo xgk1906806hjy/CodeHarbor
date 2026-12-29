@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 const { promisify } = require('node:util');
 const { fail, requireUser, text, link, transaction } = require('./community/common');
+const { imageLink } = require('./media');
 
 const scrypt = promisify(crypto.scrypt);
 const lifetime = 7 * 24 * 3600;
@@ -88,12 +89,13 @@ async function login(ctx) {
   return setSession(ctx, current);
 }
 
-function profile({ db, user, body }) {
+function profile(ctx) {
+  const { db, user, body } = ctx;
   const id = requireUser(user);
   const value = key => Object.hasOwn(body, key) ? body[key] : user[key];
   const nickname = text(value('nickname'), '昵称', 32, true);
   const bio = text(value('bio'), '简介', 500);
-  const avatar = link(value('avatar'), '头像');
+  const avatar = imageLink(ctx, 'avatar', value('avatar'), '头像');
   const website = link(value('website'), '个人网站');
   const skills = value('skills');
   if (!Array.isArray(skills) || skills.length > 20) fail(400, '最多可添加 20 项技能');

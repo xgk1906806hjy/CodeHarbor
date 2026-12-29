@@ -1,9 +1,9 @@
 import {
   author, confirmAction, date, empty, error, esc, external, get, href, icon, isAdmin,
-  isOwner, navigate, openForm, pagination, reload, replaceParams, resource, safeURL, segment,
+  isOwner, navigate, openForm, pagination, parseRoute, reload, replaceParams, resource, imageURL, segment,
   session, stages, toast, types, withQuery, write
 } from './shared.js';
-import { badges, budget, byRoute, managementLinks, tags } from './browse.js';
+import { badges, budget, byRoute, managementLinks, tags, watchButton } from './browse.js';
 import { followButton } from './account.js';
 import { renderMarkdown } from './markdown.js';
 import { moderationButtons } from './admin.js';
@@ -66,11 +66,11 @@ function requirementDetails(item) {
       ${item.responded ? '已响应' : stage === 'open' ? '我有兴趣' : '已停止招募'}</button>`;
   return `<section class="context-box">
     <div class="inline">
-      <strong class="budget">${budget(item.budget)}</strong>
+      <strong class="budget">${budget(item)}</strong>
       ${item.deadline ? `<span>期望完成时间 · ${esc(item.deadline)}</span>` : ''}
       <span>${item.stats.responses} 人响应</span>
     </div>
-    ${item.status === 'published' && controls ? `<div class="actions">${controls}</div>` : ''}
+    ${item.status === 'published' ? `<div class="actions">${controls}${watchButton(item)}</div>` : ''}
     <p class="hint">平台仅提供信息撮合，不代收款项或提供担保。请核实对方身份，谨慎分享联系方式。</p>
   </section>`;
 }
@@ -135,7 +135,7 @@ export async function read({ route, id, query }) {
     type === 'blog' ? { items: item.relatedBlogs || [] }
       : get(types[type].path + '?sort=hot&pageSize=5').catch(() => null)
   ]);
-  const cover = safeURL(item.coverUrl);
+  const cover = imageURL(item.coverUrl);
   const { body, toc } = renderMarkdown(item.body);
   const views = item.type === 'requirement' ? '' : `<span>${item.stats.views} ${type === 'tool' ? '次访问' : '次阅读'}</span>`;
   const notice = item.moderationNote ? `<p class="notice">审核意见 · ${esc(item.moderationNote)}</p>` : '';
@@ -168,6 +168,20 @@ export async function read({ route, id, query }) {
 export async function interact(button) {
   const { kind, id, type } = button.dataset;
   const active = button.getAttribute('aria-pressed') !== 'true';
+  if (kind === 'watch') {
+    const result = await write(resource('requirement', id) + '/watch', { active });
+    if (!button.isConnected) return;
+    button.setAttribute('aria-pressed', result.active);
+    button.querySelector('span').textContent = result.active ? '取消关注需求' : '关注需求';
+    toast(result.active ? '已添加到关注的需求' : '已取消关注需求');
+    const { route, query } = parseRoute();
+    if (route === 'me' && query.get('tab') === 'watching' && !result.active) {
+      const page = Number(query.get('page') || 1);
+      if (page > 1 && document.querySelectorAll('.requirement-card').length === 1) navigate(replaceParams({ page: page - 1 }));
+      else reload(true);
+    }
+    return;
+  }
   const result = await write(`/interactions/${kind}`, { targetType: type, targetId: id, active });
   button.setAttribute('aria-pressed', result.active);
   if (button.classList.contains('ai-bookmark')) {

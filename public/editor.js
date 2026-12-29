@@ -3,6 +3,7 @@ import {
   session, statusNames, terms, toast, types, write
 } from './shared.js';
 import { renderMarkdown } from './markdown.js';
+import { imageField, uploadButton, uploadStatus } from './media.js';
 
 const categories = {
   blog: ['前端', '后端', '工程实践', '数据库', '开源', '产品设计', '人工智能'],
@@ -23,18 +24,22 @@ export function chooseType() {
 }
 
 function specificFields(type, item) {
-  const input = (key, label, attrs) => `<label>${label}<input name="${key}" value="${esc(item[key])}" ${attrs}></label>`;
+  const input = (key, label, attrs, value = item[key]) => `<label>${label}<input name="${key}" value="${esc(value)}" ${attrs}></label>`;
   const url = 'type="url" maxlength="2048" placeholder="https://"';
   if (type === 'tool') return `<div class="form-grid">
     ${input('url', '官方链接 *', url)}${input('sourceUrl', '源码链接', url)}
     ${input('platform', '支持平台', 'maxlength="64" placeholder="如 Web、Windows、Linux"')}
     ${input('language', '技术或语言', 'maxlength="64" placeholder="如 JavaScript"')}
   </div>`;
-  if (type === 'requirement') return `<div class="form-grid">
-    ${input('budget', '预算（元）', 'type="number" min="0" max="1000000000" step="1" placeholder="0 表示面议"')}
-    ${input('deadline', '期望完成时间', 'type="date"')}
-  </div>`;
-  return input('coverUrl', '封面图片链接', url);
+  if (type === 'requirement') {
+    const money = 'type="number" min="0" max="1000000000" step="1"';
+    return `<div class="form-grid">
+      ${input('budget', '最低预算（元）', money + ' placeholder="0 或留空表示面议"')}
+      ${input('budgetMax', '最高预算（元）', money + ' placeholder="留空表示固定金额"', item.budgetMax > item.budget ? item.budgetMax : '')}
+      ${input('deadline', '期望完成时间', 'type="date"')}
+    </div>`;
+  }
+  return imageField('cover', item.coverUrl);
 }
 
 function editorBody(item) {
@@ -43,9 +48,10 @@ function editorBody(item) {
     <strong>正文 *</strong>
     <div class="actions">${Object.entries(tools).map(([tool, label]) =>
       `<button class="plain" type="button" data-action="format" data-format="${tool}">${label}</button>`
-    ).join('')}</div>
+    ).join('')}${uploadButton('body')}</div>
     <small id="editor-length">${item.body?.length || 0} / 50000</small>
   </div>
+  ${uploadStatus('body')}
   <div class="writing-area">
     <textarea id="publish-body" name="body" maxlength="50000" aria-label="正文" placeholder="使用 Markdown 编写正文，右侧或下方会显示实时预览…" rows="16">${esc(item.body)}</textarea>
     <section class="preview">
@@ -71,7 +77,7 @@ export async function editor({ route, id: type, extra: id, query }) {
   const hint = ai ? '保留 AI 标签，审核通过后工具会同时出现在集合和工具箱。'
     : type === 'tool' ? '提交或更新工具后，管理员审核通过才会公开。'
     : type === 'requirement' ? '请写明交付范围。平台仅提供站内响应，不处理交易。'
-      : '可用 Markdown 编写正文。HTML 以纯文本显示。';
+      : '支持 Markdown，HTML 以纯文本显示。命中审核规则的文章由管理员复核后公开。';
   return `${pageHeader(title, hint, `<a class="btn" href="${back}">取消</a>`)}
     <form id="editor" class="panel stack editor" data-form="editor" data-type="${type}" data-id="${esc(id)}" data-owner="${esc(session.user.id)}">
       <p class="hint">${id ? `当前状态 · ${statusNames[item.status]}。` : ''}标有 * 的项目为发布必填。保存草稿只需标题。</p>
@@ -100,7 +106,7 @@ export async function editor({ route, id: type, extra: id, query }) {
 let previewTimer;
 export function editorInput(input) {
   const form = input.closest('#editor');
-  if (!form) return;
+  if (!form || input.type === 'file') return;
   form.dataset.dirty = 'true';
   if (input.name !== 'body') return;
   byId('editor-length').textContent = `${input.value.length} / 50000`;
@@ -145,7 +151,15 @@ export async function submitEditor(form, submitter) {
     if (!data.body.trim()) throw new Error('请填写正文');
     if (type === 'tool' && !data.url.trim()) throw new Error('请填写工具官方链接');
   }
-  if (type === 'requirement') data.budget = Number(data.budget);
+  if (type === 'requirement') {
+    data.budget = Number(data.budget);
+    data.budgetMax = data.budgetMax === '' ? data.budget : Number(data.budgetMax);
+    if (![data.budget, data.budgetMax].every(n => Number.isInteger(n) && n >= 0 && n <= 1_000_000_000)) {
+      throw new Error('预算须为 0 至 10 亿之间的整数');
+    }
+    if (data.budget > data.budgetMax) throw new Error('最低预算不能高于最高预算');
+    if (!data.budget && data.budgetMax) throw new Error('面议不能设置最高预算，请填写最低预算');
+  }
   const item = id ? await write(resource(type, id), data, 'PATCH') : await write(types[type].path, data, 'POST', form);
   form.dataset.dirty = 'false';
   toast(item.status === 'draft' ? '草稿已保存' : item.status === 'pending' ? '已提交审核' : '已发布');

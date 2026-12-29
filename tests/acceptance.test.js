@@ -51,12 +51,12 @@ function client(origin) {
   };
 }
 
-async function fixture(t, roles = [], { seed = false } = {}) {
+async function fixture(t, roles = [], { seed = false, blogReviewTerms } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'codeharbor-acceptance-'));
   const adminEmail = 'moderator@example.test';
   let server;
   async function start() {
-    server = createServer({ dataDir, seed, adminEmail });
+    server = createServer({ dataDir, seed, adminEmail, blogReviewTerms });
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     return `http://127.0.0.1:${server.address().port}`;
@@ -126,6 +126,30 @@ test('游客可读空列表，写操作、私有列表和后台需要登录', as
     '/users/me/following', '/notifications', '/admin/logs']) {
     await guest.get(path, 401);
   }
+});
+
+test('自定义博客规则按字面匹配，提交、审核、重启与公开推荐的权限保持一致', async t => {
+  const { guest, author, moderator, restart } = await fixture(t, ['author', 'moderator'], {
+    blogReviewTerms: '示例促销，A.*b\n广告样本'
+  });
+  const clean = await author.post('/blogs', { ...blog, body: 'a普通文字b', publish: true });
+  assert.equal(clean.status, 'published');
+  const pending = await author.post('/blogs', { ...blog, tags: ['Ａ.＊ Ｂ'], publish: true });
+  assert.equal(pending.status, 'pending');
+  assert.match(pending.moderationNote, /标签/);
+  const path = '/blogs/' + pending.id;
+  await guest.get(path, 404);
+  const review = '/admin/moderation/' + pending.id + '/approve';
+  const decision = { targetType: 'blog', note: '审核通过' };
+  await author.post(review, decision, 403);
+  await moderator.post(review, decision);
+  assert.equal((await guest.get(path)).moderationNote, undefined);
+  const edited = await author.patch(path, { title: '示例促销', tags: [] });
+  assert.equal(edited.status, 'pending');
+  assert.match(edited.moderationNote, /标题/);
+  const anonymous = await restart();
+  await anonymous.get(path, 404);
+  assert.deepEqual((await anonymous.get('/home')).blogs.map(item => item.id), [clean.id]);
 });
 
 test('演示服务重启保留 AI 目录 ID、访问量和下架状态，分页和收藏继续可用', async t => {

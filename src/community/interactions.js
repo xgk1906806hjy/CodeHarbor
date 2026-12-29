@@ -28,6 +28,20 @@ function personal(ctx, tab) {
   return contentList(ctx, undefined, tab);
 }
 
+function watchRequirement({ db, user, body }, id) {
+  const userId = requireUser(user);
+  if (typeof body.active !== 'boolean') fail(400, '请指定关注状态');
+  if (body.active) {
+    published(db, 'requirement', id);
+    db.prepare(`INSERT INTO requirement_watches (content_id,user_id,created_at)
+      VALUES (?,?,?) ON CONFLICT(content_id,user_id) DO NOTHING`).run(id, userId, new Date().toISOString());
+  } else {
+    // A stale page can still unsubscribe without revealing the current state of a hidden target.
+    db.prepare('DELETE FROM requirement_watches WHERE content_id=? AND user_id=?').run(id, userId);
+  }
+  return { active: body.active };
+}
+
 function target(db, type, id) {
   if (type === 'user') return { type, id, authorId: findUser(db, id).id };
   if (type === 'comment') {
@@ -118,23 +132,27 @@ function report({ db, body, user }) {
 
 function notifications({ db, user, query, method }, id) {
   const userId = requireUser(user);
+  // Keep historical stage updates private when the requirement or its author is no longer public.
+  const access = `user_id=? AND (kind!='requirement-stage' OR EXISTS(
+    SELECT 1 FROM ${contentFrom} WHERE c.id=notifications.target_id AND ${visible}
+  ))`;
   if (method === 'POST') {
     const now = new Date().toISOString();
     if (!id) {
-      db.prepare('UPDATE notifications SET read_at=? WHERE user_id=? AND read_at IS NULL').run(now, userId);
+      db.prepare(`UPDATE notifications SET read_at=? WHERE ${access} AND read_at IS NULL`).run(now, userId);
     } else {
-      const result = db.prepare('UPDATE notifications SET read_at=COALESCE(read_at,?) WHERE id=? AND user_id=?').run(now, id, userId);
+      const result = db.prepare(`UPDATE notifications SET read_at=COALESCE(read_at,?) WHERE id=? AND ${access}`).run(now, id, userId);
       if (!result.changes) fail(404, '通知不存在');
     }
     return { ok: true };
   }
-  const where = "notifications WHERE user_id=?" + (query.get('unread') === '1' ? ' AND read_at IS NULL' : '');
+  const where = 'notifications WHERE ' + access + (query.get('unread') === '1' ? ' AND read_at IS NULL' : '');
   const page = list(db, query, {
     fields: 'id, target_type AS targetType, target_id AS targetId, message, created_at AS createdAt, read_at IS NOT NULL AS read',
     from: where, params: [userId], order: 'created_at DESC, rowid DESC'
   }, row => ({ ...row, read: !!row.read }));
-  page.unread = db.prepare('SELECT COUNT(*) total FROM notifications WHERE user_id=? AND read_at IS NULL').get(userId).total;
+  page.unread = db.prepare(`SELECT COUNT(*) total FROM notifications WHERE ${access} AND read_at IS NULL`).get(userId).total;
   return page;
 }
 
-module.exports = { profile, personal, interact, comments, report, notifications };
+module.exports = { profile, personal, interact, watchRequirement, comments, report, notifications };

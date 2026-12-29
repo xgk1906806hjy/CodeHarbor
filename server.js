@@ -5,8 +5,10 @@ const { openDatabase } = require('./src/database');
 const { resetDelivery } = require('./src/mail');
 const { handleAuth, sessionUser, revokeSessions, digest } = require('./src/auth');
 const { handleCommunity } = require('./src/community');
+const { blogReview } = require('./src/community/blog-review');
 const { transaction, fail } = require('./src/community/common');
-const { serveStatic, readBody, send, rateLimiter } = require('./src/http');
+const { serveStatic, readBody, checkOrigin, send, rateLimiter } = require('./src/http');
+const { uploadMedia, serveMedia } = require('./src/media');
 
 function community(ctx) {
   const { user, db, method, path: route, request, body } = ctx;
@@ -37,6 +39,7 @@ function createServer(options = {}) {
   const publicOrigin = options.origin || process.env.CODEHARBOR_ORIGIN;
   const origin = publicOrigin ? new URL(publicOrigin).origin : null;
   const secure = Boolean(origin?.startsWith('https://'));
+  const reviewBlog = blogReview(options.blogReviewTerms ?? process.env.CODEHARBOR_BLOG_REVIEW_TERMS);
   const deliverReset = options.deliverReset || resetDelivery(dataDir);
   const db = openDatabase(dataDir, options.seed ?? false);
   const limits = rateLimiter();
@@ -62,8 +65,12 @@ function createServer(options = {}) {
       if (!url.pathname.startsWith('/api/v1/')) fail(404, '接口不存在');
       const route = url.pathname.slice('/api/v1'.length);
       const method = request.method;
-      const body = await readBody(request, route, origin || 'http://' + request.headers.host);
+      const expectedOrigin = origin || 'http://' + request.headers.host;
+      const upload = method === 'POST' && route === '/media';
+      if (upload) checkOrigin(request, expectedOrigin);
+      const body = upload ? undefined : await readBody(request, route, expectedOrigin);
       const user = sessionUser(db, request);
+      if (method === 'GET' && route.startsWith('/media/')) return serveMedia(db, user, url.pathname, response);
       const expectedUser = request.headers['x-codeharbor-user'];
       if (method !== 'GET' && expectedUser) {
         if (!user) fail(401, '登录已失效，请重新登录');
@@ -71,9 +78,13 @@ function createServer(options = {}) {
       }
       limits.check(request, response, route, user);
       const ctx = {
-        db, method, path: route, query: url.searchParams, body, user, request, response,
-        secure, deliverReset, adminEmail: options.adminEmail, revokeSessions: id => revokeSessions(db, id)
+        db, method, path: route, query: url.searchParams, body, user, request, response, origin: expectedOrigin,
+        secure, deliverReset, reviewBlog, adminEmail: options.adminEmail, revokeSessions: id => revokeSessions(db, id)
       };
+      if (upload) {
+        const image = await uploadMedia(ctx, () => sessionUser(db, request));
+        return send(response, 201, image);
+      }
       const auth = route.startsWith('/auth/') || (route === '/users/me' && method === 'PATCH');
       const data = auth ? await handleAuth(ctx) : community(ctx);
       if (data === undefined) fail(404, '接口不存在');

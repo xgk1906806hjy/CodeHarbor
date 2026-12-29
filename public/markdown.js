@@ -1,8 +1,8 @@
-import { esc, safeURL } from './shared.js';
+import { esc, imageURL } from './shared.js';
 
 function createRenderer() {
   const md = window.markdownit({ html: false, linkify: true, breaks: true });
-  md.validateLink = value => Boolean(safeURL(value));
+  md.validateLink = value => Boolean(imageURL(value));
   const image = md.renderer.rules.image;
   md.renderer.rules.image = (tokens, i, options, env, renderer) => {
     tokens[i].attrSet('loading', 'lazy');
@@ -13,7 +13,7 @@ function createRenderer() {
     const token = tokens[i];
     token.attrSet('target', '_blank');
     token.attrSet('rel', 'noopener noreferrer nofollow ugc');
-    env.host = safeURL(token.attrGet('href'))?.host;
+    env.host = imageURL(token.attrGet('href'))?.host;
     return renderer.renderToken(tokens, i, options);
   };
   md.renderer.rules.link_close = (tokens, i, options, env) =>

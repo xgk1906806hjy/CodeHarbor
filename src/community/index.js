@@ -3,7 +3,7 @@ const { seedCommunity } = require('./seed');
 const { requireUser, transaction } = require('./common');
 const { contentList, home, facets } = require('./queries');
 const { handleContent } = require('./content');
-const { profile, personal, interact, comments, report, notifications } = require('./interactions');
+const { profile, personal, interact, watchRequirement, comments, report, notifications } = require('./interactions');
 const { handleAdmin } = require('./moderation');
 
 function route(ctx) {
@@ -17,7 +17,7 @@ function route(ctx) {
     if (path === '/search') return contentList(ctx);
     if (path === '/tags' || path === '/categories') return facets(ctx, path === '/tags');
     if (path === '/notifications') return notifications(ctx);
-    const tab = path.match(/^\/users\/me\/(favorites|following|responses)$/);
+    const tab = path.match(/^\/users\/me\/(favorites|following|responses|watching)$/);
     if (tab) return personal(ctx, tab[1]);
     const account = path.match(/^\/users\/([^/]+)$/);
     if (account) return profile(ctx, account[1] === 'me' ? requireUser(user) : account[1]);
@@ -26,6 +26,8 @@ function route(ctx) {
   if (comment) return comments(ctx, comment[1]);
   if (method === 'POST') {
     if (path === '/reports') return report(ctx);
+    const watch = path.match(/^\/requirements\/([^/]+)\/watch$/);
+    if (watch) return watchRequirement(ctx, watch[1]);
     const action = path.match(/^\/interactions\/(likes|favorites|follows)$/);
     if (action) return interact(ctx, action[1]);
     const markRead = path.match(/^\/notifications\/([^/]+)\/read$/);

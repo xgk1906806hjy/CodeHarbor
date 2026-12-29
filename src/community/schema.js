@@ -29,6 +29,24 @@ function initCommunity(db) {
     CREATE INDEX IF NOT EXISTS contents_public ON contents(status, type, published_at DESC) WHERE deleted_at IS NULL;
     CREATE INDEX IF NOT EXISTS contents_author ON contents(author_id, updated_at DESC) WHERE deleted_at IS NULL;
 
+    CREATE TABLE IF NOT EXISTS media (
+      id TEXT PRIMARY KEY,
+      owner_id TEXT NOT NULL REFERENCES users(id),
+      kind TEXT NOT NULL CHECK(kind IN ('avatar','cover','body')),
+      digest TEXT NOT NULL,
+      width INTEGER NOT NULL CHECK(width BETWEEN 1 AND 1920),
+      height INTEGER NOT NULL CHECK(height BETWEEN 1 AND 1920),
+      data BLOB NOT NULL CHECK(length(data) BETWEEN 1 AND 2097152),
+      created_at TEXT NOT NULL,
+      UNIQUE(owner_id, kind, digest)
+    );
+    CREATE TABLE IF NOT EXISTS content_media (
+      content_id TEXT NOT NULL REFERENCES contents(id),
+      media_id TEXT NOT NULL REFERENCES media(id),
+      PRIMARY KEY(content_id, media_id)
+    );
+    CREATE INDEX IF NOT EXISTS media_contents ON content_media(media_id, content_id);
+
     -- External content avoids a second copy of Markdown. Updates to view counts skip reindexing.
     CREATE VIRTUAL TABLE IF NOT EXISTS content_search USING fts5(
       title, summary, body, category, tags, platform, language,
@@ -69,6 +87,13 @@ function initCommunity(db) {
       UNIQUE(content_id, author_id)
     );
     CREATE INDEX IF NOT EXISTS response_author ON requirement_responses(author_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS requirement_watches (
+      content_id TEXT NOT NULL REFERENCES contents(id),
+      user_id TEXT NOT NULL REFERENCES users(id),
+      created_at TEXT NOT NULL,
+      PRIMARY KEY(content_id, user_id)
+    );
+    CREATE INDEX IF NOT EXISTS watches_by_user ON requirement_watches(user_id, created_at DESC);
     CREATE TABLE IF NOT EXISTS interactions (
       user_id TEXT NOT NULL REFERENCES users(id),
       action TEXT NOT NULL CHECK(action IN ('likes','favorites','follows')),
@@ -115,6 +140,17 @@ function initCommunity(db) {
     );
     CREATE INDEX IF NOT EXISTS moderation_history ON moderation_logs(created_at DESC);
   `);
+
+  // openDatabase runs these additive migrations in the same transaction as the version update.
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('contents') WHERE name='budget_max'").get()) {
+    db.exec(`
+      ALTER TABLE contents ADD COLUMN budget_max INTEGER NOT NULL DEFAULT 0 CHECK(budget_max BETWEEN 0 AND 1000000000);
+      UPDATE contents SET budget_max=budget WHERE type='requirement' AND budget>0;
+    `);
+  }
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('notifications') WHERE name='kind'").get()) {
+    db.exec("ALTER TABLE notifications ADD COLUMN kind TEXT NOT NULL DEFAULT 'activity'");
+  }
 }
 
 module.exports = { initCommunity };

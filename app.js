@@ -12,6 +12,7 @@ import {
   changeStage, deleteComment, deleteContent, follow, interact, postComment, read, report, respond
 } from './public/read.js';
 import { admin, moderate } from './public/admin.js';
+import { removeImage, updatePreview, uploadImage } from './public/media.js';
 
 const main = byId('main');
 const modal = byId('modal');
@@ -41,6 +42,7 @@ function navigation() {
       ${link('me', '我的内容', 'grid')}
       ${link('me?tab=favorites', '我的收藏', 'bookmark')}
       ${link('me?tab=responses', '我的响应', 'message')}
+      ${link('me?tab=watching', '关注的需求', 'clock')}
       ${link('me?tab=following', '我的关注', 'star')}
       ${link('notifications', '站内通知', 'bell')}
     </div>
@@ -188,6 +190,7 @@ const clickHandlers = {
   skip: () => main.focus(),
   scroll: button => byId(button.dataset.id)?.scrollIntoView({ behavior: 'smooth' }),
   format: insertFormatting,
+  'clear-image': removeImage,
   'delete-content': deleteContent,
   'delete-comment': deleteComment,
   interact, follow, report, respond,
@@ -207,7 +210,7 @@ async function perform(source, run) {
   if (source.dataset.busy) return;
   const isForm = source instanceof HTMLFormElement;
   const alert = isForm && source.querySelector('.error-message');
-  const buttons = isForm ? [...source.querySelectorAll('button:not(:disabled)')] : [source];
+  const buttons = isForm ? [...source.querySelectorAll('button:not(:disabled), input[data-upload]:not(:disabled)')] : [source];
   source.dataset.busy = 'true';
   buttons.forEach(button => { button.disabled = true; });
   if (alert) alert.textContent = '';
@@ -257,6 +260,9 @@ document.addEventListener('click', event => {
 });
 document.addEventListener('input', event => editorInput(event.target));
 document.addEventListener('change', event => {
+  const input = event.target;
+  if (input.hasAttribute('data-upload')) perform(input.form, () => uploadImage(input));
+  if (input.hasAttribute('data-image-url')) updatePreview(input);
   if (event.target.hasAttribute('data-auto-filter')) event.target.form.requestSubmit();
 });
 document.addEventListener('keydown', event => {

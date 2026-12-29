@@ -4,6 +4,7 @@ import {
   types, updateSession, withQuery, write
 } from './shared.js';
 import { listResult, tags } from './browse.js';
+import { imageField } from './media.js';
 
 const passwordField = register => `<label>密码
   <input id="auth-password" name="password" type="password" minlength="6" maxlength="128" autocomplete="${register ? 'new-password' : 'current-password'}" required placeholder="6 至 128 位字符">
@@ -86,9 +87,9 @@ export function profileDialog() {
     body: `<label>昵称<input name="nickname" value="${esc(user.nickname || user.username)}" maxlength="32" required></label>
       <label>个人简介<textarea name="bio" rows="3" maxlength="500" placeholder="介绍擅长的领域和正在做的事">${esc(user.bio)}</textarea></label>
       <label>技术栈<input name="skills" value="${esc(user.skills.join('，'))}" placeholder="用逗号分隔，最多 20 项"></label>
-      <label>头像链接<input name="avatar" type="url" maxlength="2048" value="${esc(user.avatar)}" placeholder="https://"></label>
+      ${imageField('avatar', user.avatar)}
       <label>个人网站<input name="website" type="url" maxlength="2048" value="${esc(user.website)}" placeholder="https://"></label>
-      <p class="hint">这些资料会显示在公开主页。头像和网站请使用 HTTP 或 HTTPS 链接。</p>`,
+      <p class="hint">保存后这些资料会显示在公开主页。外部链接请使用 HTTP 或 HTTPS。</p>`,
     onSubmit: async fields => {
       const skills = terms(fields.skills);
       if (skills.length > 20 || skills.some(value => value.length > 30)) throw new Error('技术栈最多 20 项，每项不超过 30 字');
@@ -134,7 +135,7 @@ function profileHeader({ user, stats, following }, privateView) {
 }
 
 function accountTabs(tab) {
-  const sections = { contents: '我的内容', favorites: '我的收藏', responses: '我的响应', following: '我的关注' };
+  const sections = { contents: '我的内容', favorites: '我的收藏', responses: '我的响应', watching: '关注的需求', following: '我的关注' };
   return `<nav class="tabs" aria-label="个人中心">${Object.entries(sections).map(([key, label]) =>
     `<a href="#me?tab=${key}" class="${tab === key ? 'selected' : ''}">${label}</a>`
   ).join('')}</nav>`;
@@ -152,7 +153,7 @@ export async function profile({ route, id, path, query }) {
   const privateView = route === 'me';
   const userId = privateView ? session.user.id : id;
   const tab = privateView ? query.get('tab') || 'contents' : 'contents';
-  const parts = ['following', 'favorites', 'responses'];
+  const parts = ['following', 'favorites', 'responses', 'watching'];
   const params = { page: query.get('page') || 1, pageSize: 10 };
   let url = '/search';
   if (parts.includes(tab)) {
@@ -167,13 +168,16 @@ export async function profile({ route, id, path, query }) {
   const following = tab === 'following' && data.items.length ? data.items.map(user =>
     `<div class="split row">${author(user)}${followButton(user, true)}</div>`
   ).join('') : empty('还没有关注其他开发者');
+  const blank = tab === 'watching'
+    ? empty('还没有关注的需求', '关注感兴趣的需求，状态变化时会收到站内通知。', '<a class="btn" href="#requirements">浏览需求广场</a>')
+    : undefined;
   return `${profileHeader(info, privateView)}
     <section class="panel">
       <div class="panel-head">
         ${privateView ? accountTabs(tab) : '<h2>公开作品</h2>'}
         ${!parts.includes(tab) ? contentFilters(query, privateView, path) : ''}
       </div>
-      ${tab === 'following' ? following + pagination(data) : listResult(data, { manage: tab === 'contents' && privateView })}
+      ${tab === 'following' ? following + pagination(data) : listResult(data, { manage: tab === 'contents' && privateView, blank })}
     </section>`;
 }
 

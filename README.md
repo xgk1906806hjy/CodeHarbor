@@ -15,7 +15,13 @@ npm run demo
 
 在「AI 工具」中按用途筛选，点名称查看使用示例，点域名访问外部网站。登录后可以收藏或提交新工具。正常模式的集合展示本站已审核通过、带 `AI` 标签的工具，不会自动导入演示数据。详见[工具箱说明](docs/toolbox/README.md)。
 
+- [首页](docs/home/README.md)的博客和工具按时效、内容完整度与互动排序。登录后可以在个性化与社区推荐之间切换。
+- [博客](docs/blog/README.md)可以上传封面、插入 Markdown 图片。命中规则的文章进入人工审核，详情按共同标签和分类推荐相关文章。[个人资料](docs/profile/README.md)支持上传头像。
+- [需求](docs/requirements/README.md)支持单价、区间及面议。关注需求后可在个人中心查看，阶段变更会收到站内通知。
+
 正式使用执行 `npm start`，默认使用 `.runtime/codeharbor.sqlite`，仅监听回环地址。与演示库独立。初始化时若同目录存在旧版 `auth-users.json`，会在事务内导入账号和密码摘要，保留原文件。旧浏览器草稿、收藏及模拟响应没有可信作者信息，不会自动上传或删除。升级前先备份数据，旧版服务无法读取新数据库。
+
+首次启动此版本会把 V1 库升级为 SQLite 结构版本 2。请先按[备份恢复说明](doc/08-部署与运维.md)留存旧版快照。安装依赖时须保留 `sharp` 的平台组件，站内图片随数据库备份。
 
 在本机核对已注册的用户名后，可通过以下命令授予管理员权限。用户须重新登录，进入个人中心的管理后台。处理演示库时，先将 `CODEHARBOR_DATA_DIR` 指向 `.runtime/demo`。
 
@@ -30,10 +36,11 @@ npm run admin -- 已核对的用户名
 ```sh
 npm test
 npm run test:browser
+npm run test:load
 npm run verify
 ```
 
-`verify` 顺序执行前两项。测试在临时数据库和本机随机端口运行。浏览器验收优先复用本机浏览器，缺少可用浏览器时执行 `npx playwright install chromium`。截图位于 `output/playwright/`，不随仓库发布。详见[首版验收矩阵](doc/11-验收矩阵.md)。
+`verify` 顺序执行前三项。测试使用临时数据库、回环 SMTP 和本机随机端口，不会外发邮件。浏览器验收优先复用本机浏览器，缺少可用浏览器时执行 `npx playwright install chromium`。截图位于 `output/playwright/`，不随仓库发布。详见[验收矩阵](doc/11-验收矩阵.md)与[运维演练](docs/ops/README.md)。
 
 ## 开发入口
 

@@ -42,7 +42,7 @@ function test(root, args, log, options = {}) {
       throw error;
     }
   }
-  if (r.status !== 0) throw new Error('浏览器测试失败，查看 ' + log);
+  if (r.status !== 0) throw new Error(args[0] + ' 验收失败，查看 ' + log);
 }
 
 function redGreen(q, folder, patch) {
@@ -59,8 +59,10 @@ function redGreen(q, folder, patch) {
   q.check();
   test(candidate, ['--test', '--test-reporter=tap', 'tests/*.test.js'], join(folder, 'unit.log'));
   q.check();
-  test(candidate, ['tests/browser.js'], join(folder, 'browser.log'));
-  q.check();
+  for (const script of ['tests/browser', 'tests/media-browser', 'tests/needs-browser', 'scripts/load']) {
+    test(candidate, [script + '.js'], join(folder, script.split('/')[1] + '.log'));
+    q.check();
+  }
 }
 
 module.exports = { redGreen, inspectTap };

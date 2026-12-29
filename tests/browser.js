@@ -5,11 +5,9 @@ const { once } = require('node:events');
 const { mkdirSync, mkdtempSync, rmSync, rmdirSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { chromium, firefox } = require('playwright');
+const { engine, launch } = require('./browser-engine');
 const { createServer } = require('../server');
 
-const engine = process.env.CODEHARBOR_BROWSER || 'auto';
-if (!['auto', 'chrome', 'msedge', 'chromium', 'firefox'].includes(engine)) throw new Error('请选择支持的测试浏览器');
 const output = join(__dirname, '..', 'output', 'playwright', engine === 'auto' ? '' : engine);
 const screens = [[1440, 960], [1280, 800], [1024, 768], [768, 1024], [390, 844]];
 const errors = [];
@@ -24,20 +22,6 @@ const link = (root, name) => root.getByRole('link', { name, exact: true });
 const heading = (page, name) => page.getByRole('heading', { name, exact: true, level: 1 }).waitFor();
 const dialog = page => page.getByRole('dialog');
 const submitDialog = page => dialog(page).locator('button[type=submit]').click();
-
-async function launch() {
-  if (engine === 'firefox') return firefox.launch({ headless: true });
-  if (engine !== 'auto') return chromium.launch({ channel: engine === 'chromium' ? undefined : engine, headless: true });
-  const channels = process.platform === 'win32' ? ['chrome', 'msedge', undefined] : [undefined, 'chrome', 'msedge'];
-  for (const channel of channels) {
-    try {
-      return await chromium.launch({ channel, headless: true });
-    } catch (error) {
-      if (!/not found|doesn't exist/i.test(error.message)) throw error;
-    }
-  }
-  throw new Error('未找到可用浏览器，请安装 Chrome、Edge 或执行 npx playwright install chromium');
-}
 
 function monitor(page) {
   const intentional = (url, details) => {
@@ -415,7 +399,7 @@ async function moderate(page, name, note) {
 }
 
 async function adminChecks(page) {
-  await register(page, 'moderator');
+  const password = await register(page, 'moderator');
   const main = page.locator('main');
   await page.locator('#navigation a[href="#admin"]').click();
   await heading(page, '管理后台');
@@ -461,6 +445,7 @@ async function adminChecks(page) {
   await page.reload();
   await main.getByText('1 次访问').waitFor();
   await logout(page);
+  return password;
 }
 
 async function touchChecks(page, origin) {
@@ -528,6 +513,51 @@ async function finishChecks(page, mailbox) {
   assert.equal(await link(main, project).count(), 0);
 }
 
+async function recommendationChecks(page, origin, moderatorPassword) {
+  const main = page.locator('main');
+  await page.goto(origin + '/#home');
+  await link(main, '切换到社区推荐').click();
+  await link(main, '切换到个性化推荐').waitFor();
+  await link(main, '关注动态').click();
+  await link(main, '关注动态').and(main.locator('.selected')).waitFor();
+  await page.reload();
+  await link(main, '切换到个性化推荐').click();
+  await link(main, '切换到社区推荐').waitFor();
+  await layouts(page, 'recommendations', [1024, 390]);
+
+  const title = '推广样本的上下文分析';
+  const form = await editor(page, '写博客', {
+    title, category: '标注案例', tags: 'playwright', summary: '规则识别演示', body: '反诈教学示例，刷单返现。'
+  });
+  await button(form, '发布博客').click();
+  await main.locator('.reading .pending').waitFor();
+  await main.locator('.reading .notice').filter({ hasText: '复核正文' }).waitFor();
+  const detail = page.url();
+  await logout(page);
+  await page.locator('#login-button').click();
+  await fill(dialog(page), { identifier: 'moderator', password: moderatorPassword });
+  await submitDialog(page);
+  await page.locator('#navigation a[href="#admin"]').click();
+  await main.locator('.stats a[href*="status=pending"]').click();
+  await link(main, title).click();
+  await main.locator('.reading .pending').waitFor();
+  await moderate(page, '审核通过', '示例已核实');
+  await button(main.locator('.reading'), '下架').waitFor();
+  await logout(page);
+  assert.equal(await main.locator('.recommendation-mode').count(), 0);
+  await page.goto(detail);
+  await heading(page, title);
+  assert.equal(await main.locator('.reading .notice').count(), 0);
+  const related = main.locator('aside .side-panel').filter({ hasText: '相关文章' });
+  await link(related, article).waitFor();
+  assert.equal(await related.locator('a').count(), 1);
+  await link(related, article).click();
+  await heading(page, article);
+  await page.goBack();
+  await heading(page, title);
+  await layouts(page, 'related', [1280, 768]);
+}
+
 async function run() {
   mkdirSync(output, { recursive: true });
   const dataDir = mkdtempSync(join(tmpdir(), 'codeharbor-browser-'));
@@ -555,7 +585,7 @@ async function run() {
     console.log('通过 注册、资料编辑、博客草稿与发布、工具送审、需求重试去重');
     await readerChecks(page, origin);
     console.log('通过 读者权限、点赞收藏关注、评论举报、需求筛选与响应');
-    await adminChecks(page);
+    const moderatorPassword = await adminChecks(page);
     console.log('通过 管理审核、下架恢复、日志、工具外链和访问计数');
     const desktop = page;
     page = await browser.newPage({
@@ -569,6 +599,8 @@ async function run() {
     console.log('通过 触屏搜索、目录、底部导航、登录提示、草稿保存和个人中心');
     await finishChecks(page, mailbox);
     console.log('通过 找回密码、通知、关闭与删除需求、分页刷新');
+    await recommendationChecks(page, origin, moderatorPassword);
+    console.log('通过 推荐切换、博客自动待审、人工审核和相关文章跳转');
     assert.deepEqual(errors, [], '存在浏览器错误或横向溢出');
     rmSync(join(output, 'failure.png'), { force: true });
     console.log('通过 1440、1280、1024、768、390 像素宽度检查，截图位于 output/playwright/');

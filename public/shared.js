@@ -85,8 +85,9 @@ export const get = path => request(path, { method: 'GET' });
 // Keep the key on the form so a retry after a dropped response cannot double publish.
 const submissions = new WeakMap();
 export async function write(path, data = {}, method = 'POST', form) {
-  const body = JSON.stringify(data);
-  const headers = { 'Content-Type': 'application/json' };
+  const binary = data instanceof File;
+  const body = binary ? data : JSON.stringify(data);
+  const headers = { 'Content-Type': binary ? data.type : 'application/json' };
   // Cookies can change in another tab after the current page was rendered.
   if (session.user && (!path.startsWith('/auth/') || path === '/auth/logout')) {
     headers['X-CodeHarbor-User'] = session.user.id;
@@ -124,6 +125,13 @@ export function safeURL(value) {
   return null;
 }
 
+export function imageURL(value) {
+  if (/^\/api\/v1\/media\/[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\.webp$/.test(value)) {
+    return new URL(value, location.origin);
+  }
+  return safeURL(value);
+}
+
 export function external(value, label, attrs = '') {
   const url = safeURL(value);
   if (!url) return '';
@@ -133,7 +141,7 @@ export function external(value, label, attrs = '') {
 
 export function avatar(user) {
   const name = user.nickname || user.username;
-  const image = safeURL(user.avatar);
+  const image = imageURL(user.avatar);
   return `<span class="avatar" aria-hidden="true">${esc(Array.from(name)[0]?.toUpperCase())}
     ${image ? `<img src="${esc(image.href)}" alt="" loading="lazy" referrerpolicy="no-referrer" />` : ''}</span>`;
 }

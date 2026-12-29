@@ -1,6 +1,6 @@
 import {
   author, date, empty, esc, get, href, icon, isOwner, options, pageHeader,
-  pagination, replaceParams, safeURL, segment, session, stages, statusNames, types, withQuery
+  pagination, replaceParams, imageURL, segment, session, stages, statusNames, types, withQuery
 } from './shared.js';
 
 export const byRoute = Object.fromEntries(Object.entries(types).map(([key, value]) => [value.route, key]));
@@ -26,7 +26,17 @@ export function badges(item) {
   return `<span class="badge ${item.type}">${esc(item.category || types[item.type].name)}</span>${state}${stage}`;
 }
 
-export const budget = amount => amount > 0 ? `¥ ${amount.toLocaleString('zh-CN')}` : '预算面议';
+export function budget({ budget: min, budgetMax: max }) {
+  if (!min) return '预算面议';
+  const start = '¥ ' + min.toLocaleString('zh-CN');
+  return max > min ? start + ' – ' + max.toLocaleString('zh-CN') : start;
+}
+
+export function watchButton(item) {
+  if (item.type !== 'requirement' || item.status !== 'published') return '';
+  return `<button class="btn small toggle" data-action="interact" data-kind="watch" data-id="${esc(item.id)}"
+    aria-pressed="${item.watching}">${icon('bell')}<span>${item.watching ? '取消关注需求' : '关注需求'}</span></button>`;
+}
 
 export function managementLinks(item) {
   if (!isOwner(item.author)) return '';
@@ -37,10 +47,10 @@ export function managementLinks(item) {
 
 export function contentCard(item, manage = false) {
   const { type, title, id, summary, stats, updatedAt, platform, language, deadline } = item;
-  const cover = type === 'blog' && safeURL(item.coverUrl);
+  const cover = type === 'blog' && imageURL(item.coverUrl);
   const route = href(type, id);
   const metadata = type === 'requirement'
-    ? `<strong class="budget">${budget(item.budget)}</strong><span>${stats.responses} 人响应</span>${deadline ? `<span>期望 ${esc(deadline)} 完成</span>` : ''}`
+    ? `<strong class="budget">${budget(item)}</strong><span>${stats.responses} 人响应</span>${deadline ? `<span>期望 ${esc(deadline)} 完成</span>` : ''}`
     : type === 'tool' ? `<span>${[platform, language].filter(Boolean).map(esc).join(' · ')}</span>` : '';
   return `<article class="content-card ${type}-card">
     <div>
@@ -55,7 +65,7 @@ export function contentCard(item, manage = false) {
           ${type !== 'requirement' ? `<span>${stats.views} ${type === 'tool' ? '访问' : '浏览'}</span>` : ''}
           <span>${stats.likes} 赞</span><span>${stats.favorites} 收藏</span><span>${stats.comments} 评论</span>
         </span>
-        ${manage ? `<div class="actions">${managementLinks(item)}</div>` : ''}
+        ${manage ? `<div class="actions">${managementLinks(item)}</div>` : watchButton(item)}
       </div>
     </div>
     ${cover ? `<a class="cover" href="${route}" tabindex="-1" aria-hidden="true"><img src="${esc(cover.href)}" alt="" loading="lazy" /></a>` : ''}
@@ -72,7 +82,7 @@ function homeSection(type, title, items) {
   const rows = items.map(item => {
     if (type === 'blog') return contentCard(item);
     const info = type === 'requirement'
-      ? `<strong class="budget">${budget(item.budget)}</strong> · ${item.stats.responses} 人响应`
+      ? `<strong class="budget">${budget(item)}</strong> · ${item.stats.responses} 人响应`
       : `${esc(item.platform || item.category)} · ${item.stats.favorites} 人收藏`;
     return `<a class="compact-row" href="${href(type, item.id)}">
       ${type === 'tool' ? toolMark(item) : ''}
@@ -94,8 +104,8 @@ export function toolMark(item) {
 
 function homeActivity(data, following) {
   const links = session.user ? `<div class="tabs">
-    <a href="#home" class="${following ? '' : 'selected'}">最新发布</a>
-    <a href="#home?feed=following" class="${following ? 'selected' : ''}">关注动态</a>
+    <a href="${esc(replaceParams({ feed: '' }))}" class="${following ? '' : 'selected'}">最新发布</a>
+    <a href="${esc(replaceParams({ feed: 'following' }))}" class="${following ? 'selected' : ''}">关注动态</a>
   </div>` : '<a class="more" href="#search?sort=latest">更多动态</a>';
   const rows = data.items?.map(item => `<a class="activity" href="${href(item.type, item.id)}">
     <span class="badge ${item.type}">${types[item.type].name}</span>
@@ -113,8 +123,9 @@ function homeActivity(data, following) {
 
 export async function home({ query }) {
   const following = Boolean(session.user && query.get('feed') === 'following');
+  const personalized = Boolean(session.user && query.get('personalized') !== '0');
   const [data, activity] = await Promise.all([
-    get('/home'),
+    get(personalized ? '/home' : '/home?personalized=0'),
     get('/search?pageSize=5&sort=latest' + (following ? '&following=1' : '')).catch(err => err)
   ]);
   const { stats, blogs, tools, requirements } = data;
@@ -136,6 +147,10 @@ export async function home({ query }) {
       <a href="#toolbox">开发工具<strong>${stats.tools.toLocaleString('zh-CN')}</strong></a>
       <a href="#requirements?stage=open">开放需求<strong>${stats.requirements.toLocaleString('zh-CN')}</strong></a>
     </div>
+    ${session.user ? `<div class="split recommendation-mode">
+      <span>${personalized ? '根据你的关注、点赞和收藏推荐' : '根据时效、内容完整度和社区互动推荐'}</span>
+      <a class="more" href="${esc(replaceParams({ personalized: personalized ? '0' : '' }))}">${personalized ? '切换到社区推荐' : '切换到个性化推荐'}</a>
+    </div>` : ''}
     <div class="home-grid">
       ${homeSection('blog', '推荐博客', blogs)}
       <div class="column">${homeSection('tool', '热门工具', tools)}${homeSection('requirement', '最新需求', requirements)}</div>
@@ -180,6 +195,7 @@ function listFilters({ route, query }, selectedType, categories, popularTags) {
     <details ${active.length ? 'open' : ''}>
       <summary>${icon('filter')}筛选条件${active.length ? `（${active.length}）` : ''}${icon('chevron')}</summary>
       <div class="filter-grid">${criteria.join('')}</div>
+      ${selectedType === 'requirement' ? '<p class="hint">预算区间有交集即可匹配，面议按 0 元筛选。</p>' : ''}
       <div class="actions"><button class="btn" type="submit">应用筛选</button>
         <a class="plain" href="#${route}">清空条件</a></div>
     </details>
