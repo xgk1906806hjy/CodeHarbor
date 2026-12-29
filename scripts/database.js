@@ -8,11 +8,14 @@ const { dirname, join, resolve } = require('node:path');
 function tables(db, version) {
   const required = ['users', 'sessions', 'resets', 'request_keys', 'contents', 'comments',
     'interactions', 'requirement_responses', 'notifications', 'reports', 'moderation_logs'];
-  if (version === 2) required.push('media', 'content_media', 'requirement_watches');
+  if (version >= 2) required.push('media', 'content_media', 'requirement_watches');
+  if (version === 3) {
+    required.push('comment_mentions', 'tool_reviews', 'insight_tracking', 'content_daily_views', 'ai_candidates', 'ai_link_checks');
+  }
   // FTS5 的 virtual 与 shadow 表由下方 integrity-check 核验，不参与普通表的 rowid 对比。
   const names = db.prepare(`SELECT name FROM pragma_table_list
     WHERE schema='main' AND type='table' AND name NOT GLOB 'sqlite_*' ORDER BY name`).all().map(row => row.name);
-  if (![1, 2].includes(version) || required.some(name => !names.includes(name))) {
+  if (![1, 2, 3].includes(version) || required.some(name => !names.includes(name))) {
     throw new Error('数据库版本或表结构与码境不匹配');
   }
   return names;

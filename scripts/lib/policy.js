@@ -8,17 +8,21 @@ const areas = {
   blog: ['public/editor.js', 'public/read.js', 'src/community/content.js'],
   toolbox: ['public/editor.js', 'public/read.js', 'public/browse.js', 'src/community/content.js'],
   requirements: ['public/editor.js', 'public/read.js', 'src/community/content.js', 'src/community/queries.js'],
-  interactions: ['public/read.js', 'public/account.js', 'src/community/interactions.js'],
+  interactions: ['public/read.js', 'public/account.js', 'src/community/interactions.js', 'public/comments.js', 'src/community/comments.js'],
   search: ['public/browse.js', 'src/community/queries.js'],
   profile: ['public/account.js', 'src/community/interactions.js'],
   auth: ['public/account.js'],
   admin: ['public/admin.js'],
-  moderation: ['public/admin.js', 'public/read.js']
+  moderation: ['public/admin.js', 'public/read.js'],
+  'ai-tools': ['public/ai.js', 'public/catalog.js', 'src/community/tool-info.js'],
+  ratings: ['public/ratings.js', 'src/community/reviews.js'],
+  insights: ['public/insights.js', 'src/community/insights.js']
 };
 
 function scope(area) {
   if (!Object.hasOwn(areas, area)) throw new Error('未知模块');
-  const docs = ['docs/' + area + '/README.md', 'docs/' + area + '/CHANGELOG.md'];
+  const dir = area === 'ratings' ? 'toolbox' : area;
+  const docs = ['docs/' + dir + '/README.md', 'docs/' + dir + '/CHANGELOG.md'];
   return { docs, code: areas[area] };
 }
 
@@ -30,7 +34,14 @@ function source(root, file) {
 
 function context(root, area, more = []) {
   const { code, docs } = scope(area);
-  const files = ['AGENTS.md', 'doc/10-首版接口清单.md', ...docs, ...code, ...more];
+  // Extra evidence does not grant the agent write access to transport, seed URLs, or approval logic.
+  const evidence = {
+    'ai-tools': ['src/community/ai-tools.js', 'src/community/catalog.js', 'docs/toolbox/README.md'],
+    insights: ['docs/blog/README.md', 'docs/admin/README.md'],
+    ratings: ['src/community/queries.js', 'docs/moderation/README.md'],
+    profile: ['src/community/queries.js']
+  };
+  const files = ['AGENTS.md', 'doc/10-首版接口清单.md', ...docs, ...code, ...(evidence[area] || []), ...more];
   const parts = files.map(file => '## ' + file + '\n' + source(root, file));
   if (parts.join('').length > 150000) throw new Error('上下文过长，请缩小模块范围');
   return parts.join('\n\n');

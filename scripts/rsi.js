@@ -11,6 +11,9 @@ const usage = [
   'npm run rsi -- status | pause | resume',
   'npm run rsi -- research --area search [--focus "待核实的场景"]',
   'npm run rsi -- publish --task <任务键> --github <owner/repo> [--git-credential]',
+  'npm run rsi -- maintain-ai --data-dir <站点数据目录> [--source builtin|清单文件|HTTPS地址]',
+  '                   [--check-links] [--allow-urls <授权清单文件>] [--apply --operator <管理员用户名>]',
+  '目录维护默认仅预览。每次处理一批，新增和资费变更须由管理员复核后才公开。',
   'npm run rsi -- run [--area search] [--cycles 1] [--task <任务键> | --issue <编号>] [--retry]',
   '                   [--github <owner/repo> [--git-credential] [--push]]',
   '默认不写远端。run 会在独立分支完成验证后生成本地提交。多轮按模块轮换，遇到阻塞即停止。',
@@ -18,6 +21,15 @@ const usage = [
 ].join('\n');
 
 function options(args) {
+  if (args[0] === 'maintain-ai') {
+    const { values } = parseArgs({ args: args.slice(1), options: {
+      source: { type: 'string' }, 'data-dir': { type: 'string' }, 'allow-urls': { type: 'string' },
+      'check-links': { type: 'boolean' }, apply: { type: 'boolean' }, operator: { type: 'string' }
+    } });
+    if (!values['data-dir']?.trim() || (!values.source?.trim() && !values['check-links']) ||
+        !!values.apply !== !!values.operator?.trim()) throw new Error(usage);
+    return { ...values, command: 'maintain-ai' };
+  }
   const { values: v, positionals } = parseArgs({ args, allowPositionals: true, options: {
     area: { type: 'string' }, focus: { type: 'string' }, cycles: { type: 'string', default: '1' },
     task: { type: 'string' }, issue: { type: 'string' }, github: { type: 'string' },
@@ -74,6 +86,12 @@ async function main(args) {
   const unlock = q.lock();
   try {
     q.check();
+    if (v.command === 'maintain-ai') {
+      const { maintainCatalog } = require('./lib/catalog');
+      const result = await maintainCatalog(v, q.check);
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    }
     const baseline = v.command === 'run' ? ready(q.root) : null;
     const client = v.github ? github(q.root, v.github, v['git-credential']) : null;
     for (let n = 0; n < v.cycles; n++) {

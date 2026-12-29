@@ -35,7 +35,7 @@ function fixture(t) {
 }
 
 function addMedia(db, blog) {
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
   const id = randomUUID();
   const data = Buffer.from('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==', 'base64');
   const hash = createHash('sha256').update(data).digest('hex');
@@ -61,7 +61,13 @@ test('在线备份固定 WAL 快照，隔离恢复校验用户、正文、互动
   const post = (path, body) => handleCommunity({ db, user: admin, method: 'POST', path, body });
   const item = { targetType: 'blog', targetId: blog.id };
   post('/interactions/favorites', { ...item, active: true });
-  post('/comments', { ...item, body: '演练评论' });
+  const root = post('/comments', { ...item, body: '演练评论' });
+  post('/comments', { ...item, parentId: root.id, body: '回复 @moderator' });
+  const tool = db.prepare("SELECT id,url FROM contents WHERE type='tool' AND title='ChatGPT'").get();
+  post('/tools/' + tool.id + '/reviews', { rating: 5, body: '综合体验' });
+  post('/admin/ai-candidates', { contentId: tool.id, price: '模拟价格' });
+  db.prepare('INSERT INTO ai_link_checks VALUES(?,?,?,?)').run(tool.id, tool.url, 'timeout', now);
+  post('/tools/' + tool.id + '/visit');
   const report = post('/reports', { ...item, reason: '检查引用' });
   post('/admin/reports/' + report.id + '/resolve', { note: '已核验' });
   assert.ok(existsSync(source + '-wal'));
@@ -79,6 +85,9 @@ test('在线备份固定 WAL 快照，隔离恢复校验用户、正文、互动
   assert.equal(result.rows.media, 1);
   assert.equal(result.rows.content_media, 1);
   assert.equal(result.rows.requirement_watches, 1);
+  for (const table of ['insight_tracking', 'content_daily_views', 'tool_reviews', 'ai_candidates', 'ai_link_checks', 'comment_mentions']) {
+    assert.equal(result.rows[table], 1, table);
+  }
   assert.equal(result.mediaBytes, media.data.length);
   assert.equal(db.prepare('SELECT body FROM contents WHERE id=?').get(blog.id).body, '快照开始后的改动');
   const copy = new DatabaseSync(restored, { readOnly: true });
@@ -86,7 +95,12 @@ test('在线备份固定 WAL 快照，隔离恢复校验用户、正文、互动
     const get = (path, user = admin) => handleCommunity({ db: copy, user, method: 'GET', path });
     const detail = get('/blogs/' + blog.id, { id: blog.author_id });
     assert.equal(detail.body, blog.body);
-    assert.equal(detail.stats.comments, 1);
+    assert.equal(detail.stats.comments, 2);
+    assert.equal(get('/tools/' + tool.id).linkCheck.status, 'timeout');
+    assert.equal(get('/tools/' + tool.id).stats.rating, 5);
+    assert.equal(get('/admin/ai-candidates').items[0].proposed.price, '模拟价格');
+    assert.equal(get('/admin/insights').summary.visits, 1);
+    assert.equal(get('/admin/insights').queue.catalog, 1);
     assert.equal(detail.stats.favorites, 1);
     assert.equal(get('/users/me/favorites').items[0].id, blog.id);
     assert.equal(get('/admin/reports').items[0].status, 'resolved');
@@ -103,6 +117,68 @@ test('在线备份固定 WAL 快照，隔离恢复校验用户、正文、互动
     ' 字节图片。备份 ' + snapshot.elapsedMs + ' ms，隔离恢复 ' + result.elapsedMs + ' ms');
 });
 
+// Only the disposable database made by fixture() is changed. Reconstruct the V2 layout.
+function asVersionTwo(db) {
+  db.exec(`DROP VIEW visible_comments;
+    DROP TRIGGER record_content_view;
+    DROP TRIGGER clear_link_check;
+    DROP INDEX comments_thread;
+    DROP INDEX comments_parent;
+    DROP INDEX comments_author;
+    DROP INDEX comments_blocked;
+    DROP INDEX disabled_accounts;
+    DROP INDEX tools_by_url;
+    DROP TABLE comment_mentions;
+    DROP TABLE ai_link_checks;
+    DROP TABLE ai_candidates;
+    DROP TABLE tool_reviews;
+    DROP TABLE insight_tracking;
+    DROP TABLE content_daily_views;
+    ALTER TABLE notifications DROP COLUMN comment_id;
+    ALTER TABLE notifications DROP COLUMN actor_id;
+    ALTER TABLE comments DROP COLUMN root_id;
+    ALTER TABLE comments DROP COLUMN parent_id;
+    ALTER TABLE contents DROP COLUMN tool_info;
+    PRAGMA user_version=2;`);
+}
+
+test('V2 完整快照独立升级，模拟中断回滚后可重试，保留历史评论和累计访问', async t => {
+  const { db, source, archive, target, restored } = fixture(t);
+  asVersionTwo(db);
+  const blog = db.prepare("SELECT id,author_id FROM contents WHERE type='blog' LIMIT 1").get();
+  db.prepare("INSERT INTO comments VALUES('legacy',?,?,'原有评论','published','2024','2024',NULL)").run(blog.id, blog.author_id);
+  db.prepare('UPDATE contents SET views=123 WHERE id=?').run(blog.id);
+  assert.equal((await transfer('backup', source, archive)).version, 2);
+  assert.equal((await transfer('restore', archive, target)).version, 2);
+  const copy = new DatabaseSync(restored);
+  try {
+    copy.exec('CREATE TABLE comments_parent (id TEXT)');
+    assert.throws(() => openDatabase(target), /comments_parent/);
+    assert.equal(copy.prepare('PRAGMA user_version').get().user_version, 2);
+    assert.equal(copy.prepare("SELECT 1 FROM pragma_table_info('comments') WHERE name='parent_id'").get(), undefined);
+    assert.equal(copy.prepare("SELECT 1 FROM pragma_table_list WHERE name='ai_candidates'").get(), undefined);
+    copy.exec('DROP TABLE comments_parent');
+  } finally {
+    copy.close();
+  }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const upgraded = openDatabase(target);
+    try {
+      assert.equal(upgraded.prepare('PRAGMA user_version').get().user_version, 3);
+      const comment = upgraded.prepare("SELECT * FROM visible_comments WHERE id='legacy'").get();
+      assert.equal(comment.root_id, null);
+      assert.equal(comment.parent_id, null);
+      assert.equal(comment.body, '原有评论');
+      assert.equal(upgraded.prepare('SELECT views FROM contents WHERE id=?').get(blog.id).views, 123);
+      assert.equal(upgraded.prepare('SELECT 1 FROM content_daily_views').get(), undefined);
+      assert.equal(upgraded.prepare('PRAGMA foreign_key_check').get(), undefined);
+    } finally {
+      upgraded.close();
+    }
+  }
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
+});
+
 test('V1 备份恢复与升级失败可重试，保留预算、全文索引与真实版本号', async t => {
   const { db, source, archive, target } = fixture(t);
   const prices = db.prepare("SELECT id, budget FROM contents WHERE type='requirement' ORDER BY id").all();
@@ -110,6 +186,7 @@ test('V1 备份恢复与升级失败可重试，保留预算、全文索引与�
   const hits = search(db);
   assert.ok(hits.length);
   // Only change the isolated copy created by this fixture.
+  asVersionTwo(db);
   db.exec(`DROP TABLE content_media;
     DROP TABLE media;
     DROP TABLE requirement_watches;
@@ -132,7 +209,7 @@ test('V1 备份恢复与升级失败可重试，保留预算、全文索引与�
   for (let attempt = 0; attempt < 2; attempt++) {
     const upgraded = openDatabase(target);
     try {
-      assert.equal(upgraded.prepare('PRAGMA user_version').get().user_version, 2);
+      assert.equal(upgraded.prepare('PRAGMA user_version').get().user_version, 3);
       assert.deepEqual(upgraded.prepare("SELECT id,budget_max AS budget FROM contents WHERE type='requirement' ORDER BY id").all(), prices);
       assert.deepEqual(search(upgraded), hits);
     } finally {

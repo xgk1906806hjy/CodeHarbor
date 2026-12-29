@@ -26,7 +26,7 @@ function openDatabase(dataDir, seed = false) {
     db.exec('PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;');
     transaction(db, () => {
       const version = db.prepare('PRAGMA user_version').get().user_version;
-      if (version > 2) throw new Error('数据库版本高于当前服务，请升级应用');
+      if (version > 3) throw new Error('数据库版本高于当前服务，请升级应用');
       db.exec(`
         CREATE TABLE IF NOT EXISTS users (
           id TEXT PRIMARY KEY,
@@ -70,7 +70,7 @@ function openDatabase(dataDir, seed = false) {
       if (seed && db.prepare("SELECT 1 FROM users WHERE id='harbor-editor' AND password_hash=''").get()) {
         seedAiTools(db, 'harbor-editor');
       }
-      if (version < 2) db.exec('PRAGMA user_version=2');
+      if (version < 3) db.exec('PRAGMA user_version=3');
     });
     return db;
   } catch (error) {

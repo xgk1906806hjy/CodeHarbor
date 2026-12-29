@@ -61,7 +61,7 @@ async function propose(q, job, run = agent) {
   const patch = changes(q.root, job, proposed.result);
   q.check();
   const reviewed = await run('review', [
-    '你独立于实现者。审查以下任务和拟议精确修改，按验收结果、兼容性、权限、隐私、代码质量和测试完整性决定能否进入隔离验证。拒绝削弱测试、读取本机资源、执行外部命令或偏离需求的变更。仔细核对 fixture 参数和路由。内部 handler 不接受 /api/v1 前缀。检查每条测试是否实际建立了正确数据、是否能区分旧版和新版。无问题时 approved=true 且 blockers 为空。',
+    '你独立于实现者。审查以下任务和拟议精确修改，按验收结果、兼容性、权限、隐私、代码质量和测试完整性决定能否进入隔离验证。拒绝削弱测试、读取本机资源、执行外部命令或偏离需求的变更。候选必须更新模块 README，CHANGELOG 和进度记录由协调器在验收通过后自动写入。仔细核对 fixture 参数和路由。内部 handler 不接受 /api/v1 前缀。检查每条测试是否实际建立了正确数据、是否能区分旧版和新版。无问题时 approved=true 且 blockers 为空。',
     JSON.stringify(job.task), JSON.stringify(proposed.result), materials
   ].join('\n'), q.dir);
   job.reviewer = reviewed.id;

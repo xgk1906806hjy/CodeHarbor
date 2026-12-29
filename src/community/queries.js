@@ -2,12 +2,17 @@ const {
   fail, types, statuses, stages, requireUser, text, date, amount, choice, publicUser, authorFields, list
 } = require('./common');
 const { iconByUrl } = require('./ai-tools');
+const { publicInfo } = require('./tool-info');
 
 const contentFrom = 'contents c JOIN users u ON u.id = c.author_id';
 const visible = "c.deleted_at IS NULL AND c.status = 'published' AND u.status = 'active'";
+const publicReviews = `tool_reviews v JOIN users u ON u.id=v.author_id
+  WHERE v.deleted_at IS NULL AND v.status='published' AND u.status='active'`;
+const ratedTool = `c.type='tool' AND ${visible}`;
 const contentFields = `c.*, ${authorFields},
-  (SELECT COUNT(*) FROM comments t JOIN users a ON a.id=t.author_id AND a.status='active'
-    WHERE t.content_id=c.id AND t.deleted_at IS NULL AND t.status='published') AS comment_count,
+  CASE WHEN ${ratedTool} THEN (SELECT AVG(v.rating) FROM ${publicReviews} AND v.content_id=c.id) END AS rating_average,
+  CASE WHEN ${ratedTool} THEN (SELECT COUNT(*) FROM ${publicReviews} AND v.content_id=c.id) ELSE 0 END AS review_count,
+  (SELECT COUNT(*) FROM visible_comments t WHERE t.content_id=c.id) AS comment_count,
   (SELECT COUNT(*) FROM requirement_responses r JOIN users a ON a.id=r.author_id AND a.status='active'
     WHERE r.content_id=c.id) AS response_count,
   (SELECT COUNT(*) FROM interactions i JOIN users a ON a.id=i.user_id AND a.status='active'
@@ -18,6 +23,11 @@ const contentFields = `c.*, ${authorFields},
   EXISTS(SELECT 1 FROM interactions WHERE user_id=? AND action='favorites' AND target_type=c.type AND target_id=c.id) AS favorited,
   EXISTS(SELECT 1 FROM requirement_watches WHERE user_id=? AND content_id=c.id) AS watching,
   EXISTS(SELECT 1 FROM requirement_responses WHERE author_id=? AND content_id=c.id) AS responded`;
+
+// Recommendations retain the original public field set. Only lists and detail need directory metadata.
+const catalogFields = contentFields + `, CASE WHEN c.type='tool' THEN (
+  SELECT json_object('status',l.status,'checkedAt',l.checked_at)
+  FROM ai_link_checks l WHERE l.content_id=c.id AND l.url=c.url) END AS link_check`;
 
 function viewerParams(user) {
   return Array(4).fill(user?.id ?? null);
@@ -37,7 +47,10 @@ function contentItem(row, user) {
   if (user && (row.author_id === user.id || user.role === 'admin')) item.moderationNote = row.moderation_note;
   if (row.type === 'blog') item.coverUrl = row.cover_url;
   if (row.type === 'tool') {
+    item.stats.rating = row.rating_average;
+    item.stats.reviews = row.review_count;
     Object.assign(item, { url: row.url, sourceUrl: row.source_url, platform: row.platform, language: row.language });
+    if (Object.hasOwn(row, 'link_check')) Object.assign(item, publicInfo(row));
     if (iconByUrl.has(row.url)) item.iconUrl = iconByUrl.get(row.url);
   }
   if (row.type === 'requirement') {
@@ -50,7 +63,7 @@ function contentItem(row, user) {
 }
 
 function readContent(db, type, id, user) {
-  const row = db.prepare(`SELECT ${contentFields}, u.status AS author_status FROM ${contentFrom}
+  const row = db.prepare(`SELECT ${catalogFields}, u.status AS author_status FROM ${contentFrom}
     WHERE c.id=? AND c.type=? AND c.deleted_at IS NULL`).get(...viewerParams(user), id, type);
   const isPublic = row?.status === 'published' && row.author_status === 'active';
   const authorized = row && user && (row.author_id === user.id || (user.role === 'admin' && row.status !== 'draft'));
@@ -153,11 +166,17 @@ function contentList({ db, user, query }, type, scope = 'public') {
 
   const keyword = text(query.get('keyword') || '', '关键词', 120);
   if (keyword) clauses.push(keywordClause(keyword, params));
-  const sort = choice(query.get('sort') || 'relevance', ['relevance', 'latest', 'updated', 'hot', 'favorites'], '排序方式');
+  const sorts = ['relevance', 'latest', 'updated', 'hot', 'favorites'];
+  if ((type || query.get('type')) === 'tool') sorts.push('rating');
+  const sort = choice(query.get('sort') || 'relevance', sorts, '排序方式');
   const orderParams = [];
   if (sort === 'updated') order = 'c.updated_at DESC';
   if (sort === 'latest') order = 'COALESCE(c.published_at,c.created_at) DESC';
   if (sort === 'favorites') order = 'favorite_count DESC,' + order;
+  if (sort === 'rating') {
+    clauses.push(ratedTool, `EXISTS(SELECT 1 FROM ${publicReviews} AND v.content_id=c.id)`);
+    order = 'rating_average DESC, review_count DESC, c.published_at DESC';
+  }
   const discover = !type && scope === 'public' && query.get('mine') !== '1' && !keyword && sort === 'relevance';
   if (sort === 'hot' || discover) {
     order = '(like_count * 3 + favorite_count * 4 + comment_count * 2 + response_count * 3 + min(c.views,200) / 10) DESC,' + order;
@@ -167,7 +186,7 @@ function contentList({ db, user, query }, type, scope = 'public') {
     orderParams.push(keyword);
   }
   return list(db, query, {
-    fields: contentFields, fieldParams: viewerParams(user), from: source + ' WHERE ' + clauses.join(' AND '),
+    fields: catalogFields, fieldParams: viewerParams(user), from: source + ' WHERE ' + clauses.join(' AND '),
     params, order: order + ',c.search_id DESC', orderParams
   }, row => contentItem(row, user));
 }
@@ -234,4 +253,4 @@ function facets({ db, query }, isTags) {
   }, row => row.name);
 }
 
-module.exports = { visible, contentFrom, readContent, published, contentList, home, facets };
+module.exports = { visible, publicReviews, contentFrom, readContent, published, contentList, home, facets };

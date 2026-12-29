@@ -3,6 +3,7 @@ const { fail, requireUser, stages, text, choice, date, amount, link, notify, lis
 const { readContent, published, contentList, visible, contentFrom } = require('./queries');
 const { imageLink, bindContentMedia } = require('../media');
 const defaultReview = require('./blog-review').blogReview();
+const { toolInfo } = require('./tool-info');
 
 function tags(value) {
   if (!Array.isArray(value) || value.length > 10) fail(400, '最多添加 10 个标签');
@@ -42,6 +43,8 @@ function fields(type, body, current, status) {
     values.source_url = link(input.sourceUrl, '源码链接');
     values.platform = text(input.platform, '平台', 64);
     values.language = text(input.language, '语言', 64);
+    const changed = current && current.url !== values.url;
+    values.tool_info = JSON.stringify(toolInfo(changed ? body : input));
   }
   if (type === 'requirement') {
     values.budget = amount(input.budget === undefined ? 0 : input.budget);

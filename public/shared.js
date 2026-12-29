@@ -19,8 +19,8 @@ export const isAdmin = () => session.user?.role === 'admin';
 export const fieldValues = form => Object.fromEntries(new FormData(form));
 export const terms = value => [...new Set(value.split(/[,，、\n]/).map(item => item.trim()).filter(Boolean))];
 
-export function parseRoute() {
-  const fragment = location.hash.slice(1) || 'home';
+export function parseRoute(hash = location.hash) {
+  const fragment = hash.slice(1) || 'home';
   const split = fragment.indexOf('?');
   const path = split < 0 ? fragment : fragment.slice(0, split);
   const query = new URLSearchParams(split < 0 ? '' : fragment.slice(split + 1));
@@ -166,10 +166,10 @@ export function empty(title, desc = '', actions = '') {
     ${desc ? `<p>${esc(desc)}</p>` : ''}<div class="actions">${actions}</div></div></div>`;
 }
 
-export function pagination({ page, pageSize, total }, key = 'page') {
+export function pagination({ page, pageSize, total }, key = 'page', params = {}) {
   const pages = Math.max(1, Math.ceil(total / pageSize));
   if (pages <= 1 && page === 1) return '';
-  const link = (n, title) => `<a class="btn" href="${esc(replaceParams({ [key]: n }))}">${title}</a>`;
+  const link = (n, title) => `<a class="btn" href="${esc(replaceParams({ ...params, [key]: n }))}">${title}</a>`;
   return `<nav class="pagination" aria-label="分页">
     ${page > 1 ? link(Math.min(page - 1, pages), '上一页') : '<button class="btn" disabled>上一页</button>'}
     <span>${page} / ${pages} 页 · 共 ${total} 条</span>

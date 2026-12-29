@@ -57,9 +57,10 @@ function redGreen(q, folder, patch) {
   test(candidate, isolated, join(folder, 'after.log'), { names });
   console.log('定向用例从失败变为通过，运行全套测试');
   q.check();
-  test(candidate, ['--test', '--test-reporter=tap', 'tests/*.test.js'], join(folder, 'unit.log'));
+  test(candidate, ['--test', '--test-concurrency=2', '--test-reporter=tap', 'tests/*.test.js'], join(folder, 'unit.log'));
   q.check();
-  for (const script of ['tests/browser', 'tests/media-browser', 'tests/needs-browser', 'scripts/load']) {
+  for (const script of ['tests/browser', 'tests/media-browser', 'tests/needs-browser', 'tests/threads-browser',
+    'tests/ratings-browser', 'tests/catalog-browser', 'tests/insights-browser', 'tests/contribution-browser', 'scripts/load']) {
     test(candidate, [script + '.js'], join(folder, script.split('/')[1] + '.log'));
     q.check();
   }

@@ -1,10 +1,11 @@
 import {
-  author, avatar, byId, date, empty, esc, external, get, href, isAdmin, isOwner, navigate, openForm,
+  author, avatar, byId, date, empty, error, esc, external, get, href, isAdmin, isOwner, navigate, openForm,
   options, pageHeader, pagination, reload, segment, session, statusNames, terms, toast,
   types, updateSession, withQuery, write
 } from './shared.js';
 import { listResult, tags } from './browse.js';
 import { imageField } from './media.js';
+import { insights } from './insights.js';
 
 const passwordField = register => `<label>密码
   <input id="auth-password" name="password" type="password" minlength="6" maxlength="128" autocomplete="${register ? 'new-password' : 'current-password'}" required placeholder="6 至 128 位字符">
@@ -59,8 +60,9 @@ export function authDialog(mode = 'login', note = '') {
         : { identifier: fields.identifier.trim(), password: fields.password };
       const { user } = await write(register ? '/auth/register' : '/auth/login', data);
       updateSession(user);
-      const pending = byId('main').querySelector('form[data-owner]');
-      if (pending?.dataset.owner === user.id && (pending.dataset.dirty || pending.elements.body.value)) {
+      const pending = [...byId('main').querySelectorAll('form[data-owner]')]
+        .find(form => form.dataset.owner === user.id && (form.dataset.dirty || form.elements.body?.value));
+      if (pending) {
         pending.querySelector('.error-message').textContent = '';
         toast('登录已恢复，输入内容已保留，请重新提交');
         return;
@@ -109,21 +111,33 @@ export function followButton(user, following) {
     aria-pressed="${Boolean(following)}">${following ? '取消关注' : '关注作者'}</button>`;
 }
 
-function contributionSummary(contribution) {
-  const { total, points, level, sources, badges } = contribution;
+function contributionSummary({ total, points, level, sources, badges }) {
   const names = { first: '首发', versatile: '三类作品齐全', recognized: '十次认可' };
-  return `<div class="meta" aria-label="贡献统计">
-    <span><b>${total}</b> 有效公开贡献</span><span><b>${points}</b> 积分</span><span>等级 <b>${level}</b></span>
-  </div>
-  <p>勋章：${badges.length ? badges.map(id => esc(names[id])).join('、') : '暂无勋章'}</p>
-  <details>
-    <summary>积分来源与等级、勋章规则</summary>
-    <p>博客 ${sources.blogs} 分，工具 ${sources.tools} 分，需求 ${sources.requirements} 分；获赞 ${sources.likes} 分，获收藏 ${sources.favorites} 分。</p>
-    <p>每篇公开博客、工具各 10 分，每条公开需求 5 分；作品获得其他启用账号的每次有效点赞、收藏各 1 分。</p>
-    <p>等级阈值：1 级 0 分、2 级 10 分、3 级 50 分、4 级 100 分。</p>
-    <p>首发：至少一件有效公开作品；三类作品齐全：博客、工具、需求各至少一件；十次认可：有效获赞与收藏合计至少 10 次。</p>
-    <p>草稿、待审、隐藏、驳回、删除和停用作者的作品不计分。自身互动不计分；重复请求不累加，取消互动扣除对应分数，再次互动只恢复该分数。内容或账号恢复后重新计算，等级与勋章随当前有效贡献变化。</p>
-  </details>`;
+  const next = [0, 10, 50, 100][level];
+  const progress = next ? `<progress value="${points}" max="${next}" aria-label="升级进度"></progress>
+    <small>距下一级还差 ${next - points} 分</small>` : '<small>已达最高等级</small>';
+  return `<section class="contribution" aria-label="贡献统计">
+    <div class="inline">
+      <strong class="level">等级 ${level}</strong>
+      <span><b>${points}</b> 积分</span>
+      <span><b>${total}</b> 份公开贡献</span>
+      ${progress}
+    </div>
+    <div class="inline medals" aria-label="勋章">
+      ${badges.length ? badges.map(id => `<span class="medal">${esc(names[id])}</span>`).join('') : '<small>暂无勋章</small>'}
+    </div>
+    <details>
+      <summary>积分明细与勋章规则</summary>
+      <p>博客 ${sources.blogs} 分，工具 ${sources.tools} 分，需求 ${sources.requirements} 分，获赞 ${sources.likes} 分，获收藏 ${sources.favorites} 分。</p>
+      <p>每篇公开博客和每款公开工具各计 10 分，每条公开需求计 5 分。其他用户对作品的有效点赞、收藏各计 1 分。自己互动、重复操作不加分。</p>
+      <p>等级 1 至 4 的起点依次为 0、10、50、100 分。只计算当前公开作品和有效互动，撤回、下架和账号停用会影响积分。</p>
+      <ul>
+        <li>首发需有一份公开作品。</li>
+        <li>三类作品齐全需各发布一篇博客、一款工具和一条需求。</li>
+        <li>十次认可需累计获得至少 10 次有效点赞或收藏。</li>
+      </ul>
+    </details>
+  </section>`;
 }
 
 function profileHeader({ user, stats, following, contribution }, privateView) {
@@ -153,7 +167,7 @@ function profileHeader({ user, stats, following, contribution }, privateView) {
 }
 
 function accountTabs(tab) {
-  const sections = { contents: '我的内容', favorites: '我的收藏', responses: '我的响应', watching: '关注的需求', following: '我的关注' };
+  const sections = { contents: '我的内容', insights: '博主数据', favorites: '我的收藏', responses: '我的响应', watching: '关注的需求', following: '我的关注' };
   return `<nav class="tabs" aria-label="个人中心">${Object.entries(sections).map(([key, label]) =>
     `<a href="#me?tab=${key}" class="${tab === key ? 'selected' : ''}">${label}</a>`
   ).join('')}</nav>`;
@@ -169,6 +183,10 @@ function contentFilters(query, privateView, path) {
 
 export async function profile({ route, id, path, query }) {
   const privateView = route === 'me';
+  if (query.get('tab') === 'insights') {
+    if (!privateView || query.has('authorId') || query.has('userId')) throw error('仅可查看本人的博客数据', 403);
+    return insights(query, false, accountTabs('insights'));
+  }
   const userId = privateView ? session.user.id : id;
   const tab = privateView ? query.get('tab') || 'contents' : 'contents';
   const parts = ['following', 'favorites', 'responses', 'watching'];
@@ -201,7 +219,10 @@ export async function profile({ route, id, path, query }) {
 
 export function notificationTarget(item) {
   if (item.targetType === 'user') return `#user/${segment(item.targetId)}`;
-  if (Object.hasOwn(types, item.targetType)) return href(item.targetType, item.targetId);
+  if (Object.hasOwn(types, item.targetType)) {
+    const target = href(item.targetType, item.targetId);
+    return item.commentId ? withQuery(target, { comment: item.commentId }) : target;
+  }
   return '#me';
 }
 

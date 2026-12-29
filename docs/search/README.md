@@ -14,7 +14,7 @@
 | `from`、`to` | 按 UTC 自然日筛选发布时间，格式为 `YYYY-MM-DD`，包含首尾两天 |
 | `mine=1`、`status` | 登录后仅查本人未删除内容，可查看草稿、待审、驳回和下架状态 |
 | `following=1` | 登录后仅查关注作者的内容 |
-| `sort` | `relevance` 综合、`latest` 最新发布、`updated` 最近更新、`hot` 互动热度、`favorites` 收藏数 |
+| `sort` | `relevance` 综合、`latest` 最新发布、`updated` 最近更新、`hot` 互动热度、`favorites` 收藏数。仅工具查询支持 [`rating` 评分榜](../toolbox/README.md)，可叠加关键词、标签和分类，只列有有效评分的公开工具 |
 | `page`、`pageSize` | 从第 1 页开始，默认每页 20 条，最大 100 条 |
 
 `GET /api/v1/categories` 和 `GET /api/v1/tags` 返回分页字符串，支持按 `type` 查询。分类接口还支持用单个 `tag` 精确筛选。比如 `/api/v1/categories?type=tool&tag=AI` 只返回公开 AI 工具使用的分类。列表按公开使用次数排序。没有结果时页面提供重置筛选和发布入口。

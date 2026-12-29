@@ -2,20 +2,24 @@ import {
   author, date, empty, error, esc, get, href, isAdmin, openForm, options, pageHeader,
   pagination, reload, segment, statusNames, toast, withQuery, write
 } from './shared.js';
+import { insights } from './insights.js';
+import { candidateRow } from './catalog.js';
 
-const tabs = { contents: '内容审核', reports: '举报处理', comments: '评论管理', users: '用户管理', logs: '操作日志' };
-const targets = { blog: '博客', tool: '工具', requirement: '需求', comment: '评论', user: '用户', report: '举报' };
+const tabs = { contents: '内容审核', 'ai-candidates': 'AI 目录', reports: '举报处理', comments: '评论管理', reviews: '工具评价', users: '用户管理', logs: '操作日志', insights: '运营看板' };
+const targets = { blog: '博客', tool: '工具', requirement: '需求', comment: '评论', review: '工具评价', aiCandidate: 'AI 目录', user: '用户', report: '举报' };
 const actions = {
   approve: '审核通过', reject: '驳回', hide: '下架', restore: '恢复',
   disable: '停用账号', enable: '恢复账号', resolve: '处理举报', 'grant-admin': '授予管理员'
 };
 const statuses = {
+  'ai-candidates': { pending: '待审核', approved: '已通过', rejected: '已驳回' },
   contents: { pending: '待审核', published: '已发布', hidden: '已下架', rejected: '已驳回' },
   reports: { open: '待处理', resolved: '已处理' },
   comments: { published: '已发布', hidden: '已下架' },
+  reviews: { published: '已发布', hidden: '已下架' },
   users: { active: '正常', disabled: '已停用' }
 };
-const allStates = { ...statusNames, ...statuses.reports, ...statuses.users, user: '普通用户', admin: '管理员' };
+const allStates = { ...statusNames, ...statuses.reports, ...statuses.users, approved: '已通过', user: '普通用户', admin: '管理员' };
 
 function adminButton(type, id, action) {
   const danger = ['reject', 'hide', 'disable'].includes(action);
@@ -35,8 +39,9 @@ export function moderate(button) {
   const { type, id, task } = button.dataset;
   const danger = ['hide', 'reject', 'disable'].includes(task);
   const note = type === 'user' ? (task === 'disable' ? '停用后该账号将无法登录，公开内容也将隐藏。' : '恢复后该账号可以登录，已发布的内容将重新可见。')
+    : type === 'aiCandidate' ? '审核结果会写入日志。新工具通过后将以当前管理员身份发布，已有工具仅更新资费信息。'
     : type === 'report' ? '此操作会将举报标为已处理。如需下架内容或停用账号，请先执行对应操作。'
-      : '审核结果会记录在操作日志中，内容作者可查看审核意见。';
+      : '审核结果会记录在操作日志中，并通知作者。';
   openForm({
     title: actions[task], submit: '确认' + actions[task], danger,
     body: `<p>${note}</p>
@@ -77,10 +82,11 @@ function reportRow(report) {
   return `<div class="row">
     <div class="meta"><span class="badge ${report.status}">${statuses.reports[report.status]}</span>
       举报${targets[report.targetType]}${date(report.createdAt, true)}</div>
-    <h3>${target}</h3><p class="user-text">举报原因 · ${esc(report.reason)}</p>
+    <h3>${report.targetRating ? `★ ${report.targetRating} 分 · ` : ''}${target}</h3><p class="user-text">举报原因 · ${esc(report.reason)}</p>
     ${report.status === 'open' ? `<div class="actions">
       ${user && report.targetTitle ? `<a class="btn small" href="#admin?tab=users&keyword=${segment(report.targetTitle)}">管理用户</a>` : ''}
-      ${report.targetType === 'comment' && link ? adminButton('comment', report.targetId, 'hide') : ''}
+      ${['comment', 'review'].includes(report.targetType) && link && report.targetStatus === 'published'
+        ? adminButton(report.targetType, report.targetId, 'hide') : ''}
       ${adminButton('report', report.id, 'resolve')}</div>`
       : `<p class="notice">处理记录 · ${esc(report.note)} ${date(report.resolvedAt, true)}</p>`}
   </div>`;
@@ -97,14 +103,15 @@ function userRow(item) {
   </div>`;
 }
 
-function commentRow(item) {
+function feedbackRow(item) {
   return `<div class="row">
     <div class="meta">${author(item.author)}${date(item.createdAt, true)}
+      ${item.rating ? `<strong class="review-score">★ ${item.rating} 分</strong>` : ''}
       <span class="badge ${item.status}">${statuses.comments[item.status]}</span></div>
     <p class="user-text">${esc(item.body)}</p>
     <div class="actions">
       <a href="${href(item.targetType, item.targetId)}">查看原文</a>
-      ${moderationButtons('comment', item.id, item.status)}
+      ${moderationButtons(item.rating ? 'review' : 'comment', item.id, item.status)}
     </div>
   </div>`;
 }
@@ -136,6 +143,10 @@ export async function admin({ query }) {
   if (!isAdmin()) throw error('仅管理员可以访问该页面', 403);
   const tab = query.get('tab') || 'contents';
   if (!Object.hasOwn(tabs, tab)) throw error('管理页面不存在', 404);
+  const navigation = `<nav class="tabs" aria-label="后台管理">${Object.entries(tabs).map(([key, label]) =>
+    `<a href="#admin?tab=${key}" class="${key === tab ? 'selected' : ''}">${label}</a>`
+  ).join('')}</nav>`;
+  if (tab === 'insights') return insights(query, true, navigation);
   const params = new URLSearchParams(query);
   params.delete('tab');
   params.set('pageSize', '12');
@@ -146,7 +157,8 @@ export async function admin({ query }) {
     get('/admin/users?pageSize=1'),
     get('/admin/comments?pageSize=1')
   ]);
-  const rows = { contents: contentRow, reports: reportRow, users: userRow, comments: commentRow, logs: logRow };
+  const rows = { contents: contentRow, reports: reportRow, users: userRow, comments: feedbackRow, reviews: feedbackRow, logs: logRow };
+  rows['ai-candidates'] = item => candidateRow(item, adminButton, statuses['ai-candidates']);
   return `${pageHeader('管理后台', '处理社区内容、举报和用户状态。审核操作会写入日志。')}
     <div class="stats panel">
       <a href="#admin?tab=contents&status=pending">待审核<strong>${pending.total}</strong></a>
@@ -156,9 +168,7 @@ export async function admin({ query }) {
     </div>
     <section class="panel">
       <div class="panel-head">
-        <nav class="tabs" aria-label="后台管理">${Object.entries(tabs).map(([key, label]) =>
-          `<a href="#admin?tab=${key}" class="${key === tab ? 'selected' : ''}">${label}</a>`
-        ).join('')}</nav>
+        ${navigation}
         <small>共 ${data.total} 条</small>
       </div>
       ${adminFilters(tab, query)}

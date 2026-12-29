@@ -9,10 +9,13 @@ import {
 } from './public/account.js';
 import { chooseType, editor, editorInput, insertFormatting, submitEditor } from './public/editor.js';
 import {
-  changeStage, deleteComment, deleteContent, follow, interact, postComment, read, report, respond
+  changeStage, deleteContent, follow, interact, read, readComments, report, respond
 } from './public/read.js';
+import { deleteComment, isCommentNavigation, postComment, replaceDiscussion, reply } from './public/comments.js';
 import { admin, moderate } from './public/admin.js';
+import { maintainTool } from './public/catalog.js';
 import { removeImage, updatePreview, uploadImage } from './public/media.js';
+import { submitReview, withdrawReview } from './public/ratings.js';
 
 const main = byId('main');
 const modal = byId('modal');
@@ -96,16 +99,23 @@ function showError(err) {
   if (auth) authDialog('login', err.message);
 }
 
-async function render(preserveScroll = false) {
+async function render(preserveScroll = false, retryComments = false) {
   const context = parseRoute();
   const serial = ++renderId;
   const previousPosition = window.scrollY;
+  const previousQuery = new URLSearchParams(currentHash.split('?')[1]);
+  const section = byId('comments');
+  const commentsOnly = section && ((retryComments && currentHash === location.hash) ||
+    isCommentNavigation(parseRoute(currentHash), context));
   currentHash = location.hash;
   search.classList.remove('expanded');
   searchInput.value = context.route === 'ai-tools' ? '' : context.query.get('keyword') || '';
   navigation();
   main.setAttribute('aria-busy', 'true');
-  main.innerHTML = '<p class="state loading" role="status">正在加载…</p>';
+  if (commentsOnly) {
+    section.inert = true;
+    section.setAttribute('aria-busy', 'true');
+  } else main.innerHTML = '<p class="state loading" role="status">正在加载…</p>';
   try {
     if (protectedPages.has(context.route)) {
       // Another tab may have switched the cookie since this page last rendered.
@@ -113,14 +123,18 @@ async function render(preserveScroll = false) {
       if (serial !== renderId) return;
       updateSession(user);
     }
-    const markup = await view(context);
+    const markup = commentsOnly ? await readComments(context, true) : await view(context);
     if (serial !== renderId) return;
-    main.innerHTML = markup;
+    if (commentsOnly) replaceDiscussion(section, markup);
+    else main.innerHTML = markup;
     const title = context.route === 'home' ? '开发者社区' : main.querySelector('h1')?.textContent;
     document.title = (title || '开发者社区') + ' · 码境 CodeHarbor';
     if (!preserveScroll) main.focus({ preventScroll: true });
-    const focusArea = ['comments', 'responses'].find(key => context.query.has(key) && byId(key));
-    if (focusArea && !preserveScroll) byId(focusArea).scrollIntoView();
+    const areas = ['reviews', 'responses', 'thread', 'comment', 'comments', 'replies'].filter(key => context.query.has(key));
+    const target = areas.find(key => context.query.get(key) !== previousQuery.get(key)) || areas[0];
+    const focusArea = target === 'reviews' || target === 'responses' ? byId(target)
+      : target && (main.querySelector('[data-comment-focus]') || byId('comments'));
+    if (focusArea && !preserveScroll) focusArea.scrollIntoView();
     else window.scrollTo(0, preserveScroll ? previousPosition : 0);
     if (context.route !== 'notifications') refreshUnread();
   } catch (err) {
@@ -175,6 +189,7 @@ const submitHandlers = {
   filter: applyFilters,
   dialog: submitDialog,
   editor: submitEditor,
+  review: submitReview,
   comment: postComment
 };
 
@@ -186,23 +201,25 @@ const clickHandlers = {
   'close-dialog': () => modal.close(),
   'open-search': openSearch,
   'close-search': () => search.classList.remove('expanded'),
-  retry: () => reload(),
+  retry: button => button.closest('#comments') ? render(true, true) : reload(),
   skip: () => main.focus(),
   scroll: button => byId(button.dataset.id)?.scrollIntoView({ behavior: 'smooth' }),
   format: insertFormatting,
   'clear-image': removeImage,
   'delete-content': deleteContent,
   'delete-comment': deleteComment,
-  interact, follow, report, respond,
+  'withdraw-review': withdrawReview,
+  interact, follow, report, respond, reply,
   stage: changeStage,
   'open-notification': markRead,
   read: markRead,
   'read-all': markRead,
+  'maintain-tool': maintainTool,
   moderate
 };
 const requiresLogin = new Set([
-  'publish', 'profile', 'interact', 'follow', 'report', 'respond', 'stage',
-  'delete-content', 'delete-comment', 'moderate', 'read', 'read-all', 'open-notification'
+  'publish', 'profile', 'interact', 'follow', 'report', 'respond', 'reply', 'stage',
+  'delete-content', 'delete-comment', 'withdraw-review', 'moderate', 'maintain-tool', 'read', 'read-all', 'open-notification'
 ]);
 
 // Lock just the initiating control or form. All mutations are checked again on the server.

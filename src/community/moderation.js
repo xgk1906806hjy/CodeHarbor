@@ -1,6 +1,8 @@
 const { randomUUID } = require('node:crypto');
 const { fail, types, choice, text, list, requireUser, authorFields, publicUser, notify } = require('./common');
 const { contentList } = require('./queries');
+const { adminInsights } = require('./insights');
+const { candidates, reviewTool } = require('./catalog');
 
 function audit({ db, user }, action, type, id, before, after, note) {
   db.prepare(`INSERT INTO moderation_logs
@@ -18,10 +20,14 @@ function reports({ db, query }) {
   return list(db, query, {
     fields: `r.id,r.target_type AS targetType,r.target_id AS targetId,r.reason,r.status,r.created_at AS createdAt,
       r.note,r.resolved_by AS resolvedBy,r.resolved_at AS resolvedAt,c.id AS contentId,c.type AS contentType,
-      CASE WHEN r.target_type='user' THEN u.username WHEN r.target_type='comment' THEN m.body ELSE c.title END AS targetTitle`,
+      CASE WHEN c.id IS NOT NULL THEN v.rating END AS targetRating,
+      CASE WHEN c.id IS NOT NULL THEN COALESCE(m.status,v.status,c.status) END AS targetStatus,
+      CASE WHEN r.target_type='user' THEN u.username WHEN c.id IS NULL THEN NULL
+        WHEN r.target_type='comment' THEN m.body WHEN r.target_type='review' THEN v.body ELSE c.title END AS targetTitle`,
     from: `reports r LEFT JOIN users u ON r.target_type='user' AND u.id=r.target_id
       LEFT JOIN comments m ON r.target_type='comment' AND m.id=r.target_id AND m.deleted_at IS NULL
-      LEFT JOIN contents c ON c.id=COALESCE(m.content_id,r.target_id) AND c.deleted_at IS NULL AND c.status!='draft'
+      LEFT JOIN tool_reviews v ON r.target_type='review' AND v.id=r.target_id AND v.deleted_at IS NULL
+      LEFT JOIN contents c ON c.id=COALESCE(m.content_id,v.content_id,r.target_id) AND c.deleted_at IS NULL AND c.status!='draft'
       WHERE 1=1` + filter.sql,
     params: filter.params, order: 'r.created_at DESC, r.rowid DESC'
   });
@@ -67,26 +73,33 @@ function changeAccount(ctx, id) {
   return { id, status: next };
 }
 
-function comments({ db, query }) {
+function feedback({ db, query }, reviews) {
+  const table = reviews ? 'tool_reviews' : 'comments';
   const filter = statusFilter(query, ['published', 'hidden'], 'm.status');
   return list(db, query, {
-    fields: 'm.id, m.body, m.status, c.id AS targetId, c.type AS targetType, m.created_at AS createdAt,' + authorFields,
-    from: `comments m JOIN users u ON u.id=m.author_id JOIN contents c ON c.id=m.content_id
+    fields: `m.id, m.body, m.status, c.id AS targetId, c.type AS targetType, m.created_at AS createdAt,
+      ${reviews ? 'm.rating,' : ''} ${authorFields}`,
+    from: `${table} m JOIN users u ON u.id=m.author_id JOIN contents c ON c.id=m.content_id
       WHERE m.deleted_at IS NULL AND c.deleted_at IS NULL AND c.status!='draft'` + filter.sql,
     params: filter.params, order: 'm.created_at DESC, m.rowid DESC'
   }, row => ({
-    id: row.id, body: row.body, author: publicUser(row), status: row.status,
+    id: row.id, body: row.body, author: publicUser(row), status: row.status, ...(reviews ? { rating: row.rating } : {}),
     targetType: row.targetType, targetId: row.targetId, createdAt: row.createdAt
   }));
 }
 
 function moderate(ctx, id, action) {
   const { db, body, user } = ctx;
-  const type = choice(body.targetType, [...types, 'comment'], '审核类型');
   const note = text(body.note, '审核说明', 500);
-  const isComment = type === 'comment';
-  const item = isComment
-    ? db.prepare(`SELECT m.status,m.author_id,c.type,c.id FROM comments m JOIN contents c ON c.id=m.content_id
+  if (body.targetType === 'aiCandidate') {
+    const result = reviewTool(ctx, id, action);
+    audit(ctx, action, 'aiCandidate', id, 'pending', result.status, note);
+    return result;
+  }
+  const type = choice(body.targetType, [...types, 'comment', 'review'], '审核类型');
+  const table = type === 'comment' ? 'comments' : type === 'review' ? 'tool_reviews' : null;
+  const item = table
+    ? db.prepare(`SELECT m.status,m.author_id,c.type,c.id FROM ${table} m JOIN contents c ON c.id=m.content_id
         WHERE m.id=? AND m.deleted_at IS NULL AND c.deleted_at IS NULL AND c.status!='draft'`).get(id)
     : db.prepare("SELECT status,author_id,type,id FROM contents WHERE id=? AND type=? AND deleted_at IS NULL AND status!='draft'").get(id, type);
   if (!item) fail(404, '审核对象不存在');
@@ -98,14 +111,15 @@ function moderate(ctx, id, action) {
   }[action];
   if (item.status !== expected) fail(409, '当前状态不允许此操作');
   const now = new Date().toISOString();
-  if (isComment) {
-    db.prepare('UPDATE comments SET status=?,updated_at=? WHERE id=?').run(next, now, id);
+  if (table) {
+    db.prepare(`UPDATE ${table} SET status=?,updated_at=? WHERE id=?`).run(next, now, id);
   } else {
     db.prepare(`UPDATE contents SET status=?,updated_at=?,moderation_note=?,
       published_at=CASE WHEN ?='approve' THEN ? ELSE published_at END WHERE id=?`).run(next, now, note, action, now, id);
   }
   audit(ctx, action, type, id, item.status, next, note);
-  notify(db, item.author_id, user, item.type, item.id, '你的' + (isComment ? '评论' : '内容') + message);
+  const label = type === 'comment' ? '评论' : type === 'review' ? '工具评价' : '内容';
+  notify(db, item.author_id, user, item.type, item.id, '你的' + label + message);
   return { id, status: next };
 }
 
@@ -113,11 +127,13 @@ function handleAdmin(ctx) {
   const { db, path, query, user, method } = ctx;
   requireUser(user);
   if (user.role !== 'admin') fail(403, '仅管理员可访问');
+  if (path === '/admin/ai-candidates') return candidates(ctx);
   if (method === 'GET') {
+    if (path === '/admin/insights') return adminInsights(ctx);
     if (path === '/admin/contents') return contentList(ctx, undefined, 'admin');
     if (path === '/admin/users') return users(ctx);
     if (path === '/admin/reports') return reports(ctx);
-    if (path === '/admin/comments') return comments(ctx);
+    if (path === '/admin/comments' || path === '/admin/reviews') return feedback(ctx, path === '/admin/reviews');
     if (path === '/admin/logs') {
       return list(db, query, {
         fields: `id, COALESCE(actor_id, 'local-operator') AS actorId, action, target_type AS targetType, target_id AS targetId,

@@ -5,6 +5,8 @@ const { openDatabase } = require('./src/database');
 const { resetDelivery } = require('./src/mail');
 const { handleAuth, sessionUser, revokeSessions, digest } = require('./src/auth');
 const { handleCommunity } = require('./src/community');
+const { visibleComment } = require('./src/community/comments');
+const { visibleReview } = require('./src/community/reviews');
 const { blogReview } = require('./src/community/blog-review');
 const { transaction, fail } = require('./src/community/common');
 const { serveStatic, readBody, checkOrigin, send, rateLimiter } = require('./src/http');
@@ -14,7 +16,7 @@ function community(ctx) {
   const { user, db, method, path: route, request, body } = ctx;
   const key = request.headers['idempotency-key'];
   if (!user || method !== 'POST' || !key ||
-      !/^\/(?:blogs|tools|requirements|comments|reports|requirements\/[^/]+\/responses)$/.test(route)) {
+      !/^\/(?:blogs|tools|requirements|comments|reports|requirements\/[^/]+\/responses|tools\/[^/]+\/reviews)$/.test(route)) {
     return handleCommunity(ctx);
   }
   if (!/^[a-zA-Z0-9_.:-]{8,128}$/.test(key)) fail(400, '提交标识格式不正确');
@@ -23,7 +25,10 @@ function community(ctx) {
     const previous = db.prepare('SELECT * FROM request_keys WHERE user_id=? AND key=?').get(user.id, key);
     if (previous && previous.expires_at > Date.now()) {
       if (previous.fingerprint !== fingerprint) fail(409, '请勿重复使用相同标识提交不同的内容');
-      return JSON.parse(previous.result);
+      const result = JSON.parse(previous.result);
+      if (route === '/comments') visibleComment(db, result.id);
+      if (route.endsWith('/reviews')) visibleReview(db, result.id);
+      return result;
     }
     const data = handleCommunity(ctx);
     if (data !== undefined) {
@@ -88,7 +93,7 @@ function createServer(options = {}) {
       const auth = route.startsWith('/auth/') || (route === '/users/me' && method === 'PATCH');
       const data = auth ? await handleAuth(ctx) : community(ctx);
       if (data === undefined) fail(404, '接口不存在');
-      const created = method === 'POST' && /^\/(?:auth\/register|blogs|tools|requirements|reports|comments|requirements\/[^/]+\/responses)$/.test(route);
+      const created = method === 'POST' && /^\/(?:auth\/register|blogs|tools|requirements|reports|comments|requirements\/[^/]+\/responses|tools\/[^/]+\/reviews)$/.test(route);
       send(response, created ? 201 : 200, data);
     } catch (error) {
       request.resume();

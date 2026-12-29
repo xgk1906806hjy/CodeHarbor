@@ -2,6 +2,7 @@ import {
   byId, error, esc, fieldValues, get, href, icon, isOwner, navigate, pageHeader, resource,
   session, statusNames, terms, toast, types, write
 } from './shared.js';
+import { infoFields } from './catalog.js';
 import { renderMarkdown } from './markdown.js';
 import { imageField, uploadButton, uploadStatus } from './media.js';
 
@@ -30,6 +31,8 @@ function specificFields(type, item) {
     ${input('url', '官方链接 *', url)}${input('sourceUrl', '源码链接', url)}
     ${input('platform', '支持平台', 'maxlength="64" placeholder="如 Web、Windows、Linux"')}
     ${input('language', '技术或语言', 'maxlength="64" placeholder="如 JavaScript"')}
+    ${infoFields(item)}
+    ${item.url ? '<small>更换官方链接时，只保留本次修改的资费资料，请重新核对。</small>' : ''}
   </div>`;
   if (type === 'requirement') {
     const money = 'type="number" min="0" max="1000000000" step="1"';
@@ -150,6 +153,12 @@ export async function submitEditor(form, submitter) {
     if (!data.category.trim()) throw new Error('请选择或输入分类');
     if (!data.body.trim()) throw new Error('请填写正文');
     if (type === 'tool' && !data.url.trim()) throw new Error('请填写工具官方链接');
+  }
+  if (type === 'tool' && id) {
+    // Leave untouched fields to the server. It preserves them only if the URL still matches.
+    for (const key of ['price', 'usageLimits', 'pricingUrl', 'verifiedOn']) {
+      if (data[key] === form.elements[key].defaultValue) delete data[key];
+    }
   }
   if (type === 'requirement') {
     data.budget = Number(data.budget);

@@ -103,13 +103,14 @@ function findUser(db, id) {
   return publicUser(row);
 }
 
-function notify(db, userId, actor, targetType, targetId, message) {
+function notify(db, userId, actor, targetType, targetId, message, commentId = null) {
   if (userId === actor.id) return;
-  db.prepare('INSERT INTO notifications (id, user_id, target_type, target_id, message, created_at) VALUES (?,?,?,?,?,?)')
-    .run(randomUUID(), userId, targetType, targetId, message, new Date().toISOString());
+  db.prepare(`INSERT INTO notifications (id,user_id,target_type,target_id,message,created_at,comment_id,actor_id)
+    VALUES (?,?,?,?,?,?,?,?)`).run(randomUUID(), userId, targetType, targetId, message,
+    new Date().toISOString(), commentId, actor.id);
 }
 
 module.exports = {
-  types, statuses, stages, fail, requireUser, transaction, text, choice, date, amount, link, list,
+  types, statuses, stages, fail, requireUser, transaction, text, choice, date, amount, link, list, pageOptions,
   authorFields, publicUser, findUser, notify
 };

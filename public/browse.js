@@ -2,6 +2,7 @@ import {
   author, date, empty, esc, get, href, icon, isOwner, options, pageHeader,
   pagination, replaceParams, imageURL, segment, session, stages, statusNames, types, withQuery
 } from './shared.js';
+import { rankingHint, ratingLabel } from './ratings.js';
 
 export const byRoute = Object.fromEntries(Object.entries(types).map(([key, value]) => [value.route, key]));
 const introductions = {
@@ -45,7 +46,7 @@ export function managementLinks(item) {
   return `${editLink}<button class="plain danger-text" data-action="delete-content" data-type="${item.type}" data-id="${esc(item.id)}">删除</button>`;
 }
 
-export function contentCard(item, manage = false) {
+export function contentCard(item, manage = false, rank = 0) {
   const { type, title, id, summary, stats, updatedAt, platform, language, deadline } = item;
   const cover = type === 'blog' && imageURL(item.coverUrl);
   const route = href(type, id);
@@ -54,7 +55,7 @@ export function contentCard(item, manage = false) {
     : type === 'tool' ? `<span>${[platform, language].filter(Boolean).map(esc).join(' · ')}</span>` : '';
   return `<article class="content-card ${type}-card">
     <div>
-      <div class="inline">${badges(item)}${metadata}</div>
+      <div class="inline">${badges(item)}${metadata}${type === 'tool' && item.status === 'published' ? ratingLabel(item, rank) : ''}</div>
       <h3><a href="${route}">${esc(title)}</a></h3>
       ${summary ? `<p class="summary">${esc(summary)}</p>` : ''}
       ${item.tags.length ? `<div class="inline tags">${tags(item.tags)}</div>` : ''}
@@ -72,8 +73,9 @@ export function contentCard(item, manage = false) {
   </article>`;
 }
 
-export function listResult(data, { manage = false, blank = empty('暂时没有内容'), pageKey = 'page' } = {}) {
-  return `${data.items.length ? data.items.map(item => contentCard(item, manage)).join('') : blank}
+export function listResult(data, { manage = false, blank = empty('暂时没有内容'), pageKey = 'page', ranked = false } = {}) {
+  const first = (data.page - 1) * data.pageSize + 1;
+  return `${data.items.length ? data.items.map((item, i) => contentCard(item, manage, ranked ? first + i : 0)).join('') : blank}
     ${pagination(data, pageKey)}`;
 }
 
@@ -163,6 +165,7 @@ const contentKinds = { '': '全部类型', blog: '博客', tool: '工具', requi
 
 function listFilters({ route, query }, selectedType, categories, popularTags) {
   const global = route === 'search';
+  const sorts = route === 'toolbox' ? { ...sortNames, rating: '评分榜' } : sortNames;
   const selected = key => esc(query.get(key));
   const field = (key, label, attrs = '') => `<label>${label}<input name="${key}" value="${selected(key)}" ${attrs}></label>`;
   const suggestions = values => values.map(value => `<option value="${esc(value)}"></option>`).join('');
@@ -189,7 +192,7 @@ function listFilters({ route, query }, selectedType, categories, popularTags) {
     <div class="search-row">
       <input name="keyword" type="search" aria-label="关键词" maxlength="100" placeholder="输入关键词" value="${selected('keyword')}">
       ${global ? `<select name="type" aria-label="内容类型" data-auto-filter>${options(contentKinds, selectedType)}</select>` : ''}
-      <select name="sort" aria-label="排序方式" data-auto-filter>${options(sortNames, query.get('sort') || (global ? 'relevance' : 'latest'))}</select>
+      <select name="sort" aria-label="排序方式" data-auto-filter>${options(sorts, query.get('sort') || (global ? 'relevance' : 'latest'))}</select>
       <button class="btn primary" type="submit">${icon('search')}搜索</button>
     </div>
     <details ${active.length ? 'open' : ''}>
@@ -229,13 +232,17 @@ export async function browse(context) {
   const noData = empty('没有匹配的内容', '请尝试更短的关键词，或调整筛选条件。',
     `<a class="btn" href="#${route}">重置搜索</a><a class="btn primary" href="#publish/${publish}">${types[publish].create}</a>`);
   const collection = type === 'tool' ? `<a class="btn collection-link" href="#ai-tools">${icon('sparkles')}AI 工具集合</a>` : '';
-  return `${pageHeader(title, desc, type ? collection + publishButton(type) : '')}
+  const ranked = type === 'tool' && query.get('sort') === 'rating';
+  const ranking = type === 'tool' ? `<a class="btn" href="${esc(replaceParams({ sort: ranked ? '' : 'rating', page: '' }))}">${icon('star')}${ranked ? '退出评分榜' : '评分榜'}</a>` : '';
+  const blank = ranked ? empty('暂无上榜工具', '当前范围还没有公开评价。', '<a class="btn" href="#toolbox">浏览全部工具</a>') : noData;
+  return `${pageHeader(title, desc, type ? ranking + collection + publishButton(type) : '')}
     <section class="panel">
       ${listFilters(context, selectedType, categories.items, popularTags.items)}
+      ${ranked ? rankingHint : ''}
       <div class="result-info"><span>共 ${data.total} 条结果</span>
         ${query.size ? `<a href="#${route}">重置</a>` : ''}
         ${query.get('page') > 1 ? `<a href="${esc(replaceParams({ page: 1 }))}">回到第一页</a>` : ''}
       </div>
-      <div id="feed">${listResult(data, { blank: noData })}</div>
+      <div id="feed">${listResult(data, { blank, ranked })}</div>
     </section>`;
 }

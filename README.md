@@ -18,10 +18,13 @@ npm run demo
 - [首页](docs/home/README.md)的博客和工具按时效、内容完整度与互动排序。登录后可以在个性化与社区推荐之间切换。
 - [博客](docs/blog/README.md)可以上传封面、插入 Markdown 图片。命中规则的文章进入人工审核，详情按共同标签和分类推荐相关文章。[个人资料](docs/profile/README.md)支持上传头像。
 - [需求](docs/requirements/README.md)支持单价、区间及面议。关注需求后可在个人中心查看，阶段变更会收到站内通知。
+- [评论区](docs/interactions/README.md)可以回复、展开楼内讨论和提及用户。通知可直接定位到原回复。[个人主页](docs/profile/README.md)显示贡献、积分来源、等级和勋章。
+- [工具箱](docs/toolbox/README.md)和 AI 集合可查看评分榜，非提交者可以打分并分享使用体验。[AI 目录](docs/ai-tools/README.md)支持资费、使用限制、自动发现、链接巡检和管理员审核。
+- [博主数据与运营看板](docs/insights/README.md)支持近 7 天和 30 天的阅读与互动趋势。本人从个人中心进入，管理员从管理后台进入。
 
 正式使用执行 `npm start`，默认使用 `.runtime/codeharbor.sqlite`，仅监听回环地址。与演示库独立。初始化时若同目录存在旧版 `auth-users.json`，会在事务内导入账号和密码摘要，保留原文件。旧浏览器草稿、收藏及模拟响应没有可信作者信息，不会自动上传或删除。升级前先备份数据，旧版服务无法读取新数据库。
 
-首次启动此版本会把 V1 库升级为 SQLite 结构版本 2。请先按[备份恢复说明](doc/08-部署与运维.md)留存旧版快照。安装依赖时须保留 `sharp` 的平台组件，站内图片随数据库备份。
+首次启动此版本会把 V1 或 V2 库升级为 SQLite 结构版本 3。请先按[备份恢复说明](doc/08-部署与运维.md)留存旧版快照。安装依赖时须保留 `sharp` 的平台组件，站内图片、讨论、评价、按日统计和目录提案随数据库备份。
 
 在本机核对已注册的用户名后，可通过以下命令授予管理员权限。用户须重新登录，进入个人中心的管理后台。处理演示库时，先将 `CODEHARBOR_DATA_DIR` 指向 `.runtime/demo`。
 
@@ -56,6 +59,8 @@ npm run verify
 ## CLI 迭代
 
 `npm run rsi -- status` 查看本地队列。按[子智能体运行手册](docs/rsi/README.md)进行调研、发布和认领 Issue、开发、复核、验证与独立分支推送。默认不写远端。脚本按指定轮数运行，支持暂停和断点恢复，不安装常驻服务。
+
+用 `npm run rsi -- maintain-ai --data-dir .runtime/demo --source builtin` 可在演示库只读预览缺失条目。指定订阅源或链接巡检前先核对[允许访问的地址与写入选项](docs/ai-tools/README.md)。该命令不消耗模型额度。
 
 协作前阅读 [AGENTS.md](AGENTS.md) 和[当前上下文](doc/12-AI项目治理.md)。首版没有实时聊天、在线代码执行、支付担保或原生 App。
 

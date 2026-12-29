@@ -1,6 +1,8 @@
 const { randomUUID } = require('node:crypto');
 const { list, fail, types, requireUser, text, choice, publicUser, authorFields, findUser, notify } = require('./common');
 const { published, visible, contentFrom, contentList } = require('./queries');
+const { comments, visibleComment } = require('./comments');
+const { visibleReview } = require('./reviews');
 
 function profile({ db, user }, id) {
   const owner = findUser(db, id);
@@ -71,12 +73,10 @@ function watchRequirement({ db, user, body }, id) {
 function target(db, type, id) {
   if (type === 'user') return { type, id, authorId: findUser(db, id).id };
   if (type === 'comment') {
-    const comment = db.prepare(`SELECT c.type, c.id, m.author_id AS authorId FROM ${contentFrom}
-      JOIN comments m ON m.content_id=c.id JOIN users a ON a.id=m.author_id
-      WHERE ${visible} AND m.id=? AND m.status='published' AND m.deleted_at IS NULL AND a.status='active'`).get(id);
-    if (!comment) fail(404, '评论不存在或已不可见');
-    return comment;
+    const comment = visibleComment(db, id);
+    return { type: comment.type, id: comment.content_id, authorId: comment.author_id, commentId: id };
   }
+  if (type === 'review') return visibleReview(db, id);
   return { type, id, authorId: published(db, type, id).author_id };
 }
 
@@ -93,7 +93,7 @@ function interact({ db, body, user }, action) {
       VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING`).run(...params, new Date().toISOString());
     if (result.changes && action !== 'favorites') {
       const message = action === 'follows' ? ' 关注了你' : type === 'comment' ? ' 赞了你的评论' : ' 赞了你的内容';
-      notify(db, object.authorId, user, object.type, type === 'user' ? userId : object.id, user.username + message);
+      notify(db, object.authorId, user, object.type, type === 'user' ? userId : object.id, user.username + message, object.commentId);
     }
   } else {
     db.prepare('DELETE FROM interactions WHERE user_id=? AND action=? AND target_type=? AND target_id=?').run(...params);
@@ -103,48 +103,9 @@ function interact({ db, body, user }, action) {
   return { active: body.active, count: row.count };
 }
 
-function comments({ db, query, body, method, user }, id) {
-  if (method === 'DELETE' && id) {
-    const userId = requireUser(user);
-    const comment = db.prepare('SELECT author_id FROM comments WHERE id=? AND deleted_at IS NULL').get(id);
-    if (!comment) fail(404, '评论不存在');
-    if (comment.author_id !== userId) fail(403, '只能删除自己的评论');
-    const now = new Date().toISOString();
-    db.prepare('UPDATE comments SET deleted_at=?, updated_at=? WHERE id=?').run(now, now, id);
-    return { ok: true };
-  }
-  if (id || !['GET', 'POST'].includes(method)) return;
-  const write = method === 'POST';
-  if (write) requireUser(user);
-  const targetType = choice(write ? body.targetType : query.get('targetType'), types, '评论类型');
-  const targetId = text((write ? body.targetId : query.get('targetId')) ?? '', '评论对象', 128, true);
-  const item = published(db, targetType, targetId);
-  if (write) {
-    const message = text(body.body, '评论', 2000, true);
-    const createdAt = new Date().toISOString();
-    const commentId = randomUUID();
-    db.prepare('INSERT INTO comments (id,content_id,author_id,body,created_at,updated_at) VALUES (?,?,?,?,?,?)')
-      .run(commentId, targetId, user.id, message, createdAt, createdAt);
-    notify(db, item.author_id, user, targetType, targetId, user.username + ' 评论了你的内容');
-    return { id: commentId, author: findUser(db, user.id), body: message, createdAt, liked: false, likes: 0 };
-  }
-  return list(db, query, {
-    fields: `m.id, m.body, m.created_at, ${authorFields},
-      (SELECT COUNT(*) FROM interactions i JOIN users a ON a.id=i.user_id AND a.status='active'
-        WHERE action='likes' AND target_type='comment' AND target_id=m.id) AS likes,
-      EXISTS(SELECT 1 FROM interactions WHERE action='likes' AND target_type='comment' AND target_id=m.id AND user_id=?) AS liked`,
-    fieldParams: [user?.id ?? null], from: `comments m JOIN users u ON u.id=m.author_id
-      WHERE m.content_id=? AND m.deleted_at IS NULL AND m.status='published' AND u.status='active'`,
-    params: [targetId], order: 'm.created_at DESC, m.rowid DESC'
-  }, row => ({
-    id: row.id, author: publicUser(row), body: row.body, createdAt: row.created_at,
-    liked: !!row.liked, likes: row.likes
-  }));
-}
-
 function report({ db, body, user }) {
   const userId = requireUser(user);
-  const type = choice(body.targetType, [...types, 'user', 'comment'], '举报类型');
+  const type = choice(body.targetType, [...types, 'user', 'comment', 'review'], '举报类型');
   const id = text(body.targetId, '举报对象', 128, true);
   const reason = text(body.reason, '举报原因', 500, true);
   const object = target(db, type, id);
@@ -158,9 +119,12 @@ function report({ db, body, user }) {
 
 function notifications({ db, user, query, method }, id) {
   const userId = requireUser(user);
-  // Keep historical stage updates private when the requirement or its author is no longer public.
+  // Apply the same visibility rules when listing, counting and marking messages read.
   const access = `user_id=? AND (kind!='requirement-stage' OR EXISTS(
     SELECT 1 FROM ${contentFrom} WHERE c.id=notifications.target_id AND ${visible}
+  )) AND (comment_id IS NULL OR EXISTS(
+    SELECT 1 FROM visible_comments m JOIN users actor ON actor.id=notifications.actor_id
+    WHERE m.id=notifications.comment_id AND actor.status='active'
   ))`;
   if (method === 'POST') {
     const now = new Date().toISOString();
@@ -174,7 +138,8 @@ function notifications({ db, user, query, method }, id) {
   }
   const where = 'notifications WHERE ' + access + (query.get('unread') === '1' ? ' AND read_at IS NULL' : '');
   const page = list(db, query, {
-    fields: 'id, target_type AS targetType, target_id AS targetId, message, created_at AS createdAt, read_at IS NOT NULL AS read',
+    fields: `id, target_type AS targetType, target_id AS targetId, comment_id AS commentId,
+      message, created_at AS createdAt, read_at IS NOT NULL AS read`,
     from: where, params: [userId], order: 'created_at DESC, rowid DESC'
   }, row => ({ ...row, read: !!row.read }));
   page.unread = db.prepare(`SELECT COUNT(*) total FROM notifications WHERE ${access} AND read_at IS NULL`).get(userId).total;

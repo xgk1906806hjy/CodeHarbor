@@ -5,10 +5,16 @@ const { contentList, home, facets } = require('./queries');
 const { handleContent } = require('./content');
 const { profile, personal, interact, watchRequirement, comments, report, notifications } = require('./interactions');
 const { handleAdmin } = require('./moderation');
+const { reviews, changeReview } = require('./reviews');
+const { blogInsights } = require('./insights');
 
 function route(ctx) {
   const { path, method, user } = ctx;
   if (path.startsWith('/admin/')) return handleAdmin(ctx);
+  const tool = path.match(/^\/tools\/([^/]+)\/reviews$/);
+  if (tool && ['GET', 'POST'].includes(method)) return reviews(ctx, tool[1]);
+  const review = path.match(/^\/reviews\/([^/]+)$/);
+  if (review && ['PATCH', 'DELETE'].includes(method)) return changeReview(ctx, review[1]);
   const resource = path.match(/^\/(blogs|tools|requirements)(?:\/([^/]+)(?:\/(publish|visit|close|responses))?)?$/);
   if (resource) return handleContent(ctx, ...resource.slice(1));
 
@@ -17,6 +23,7 @@ function route(ctx) {
     if (path === '/search') return contentList(ctx);
     if (path === '/tags' || path === '/categories') return facets(ctx, path === '/tags');
     if (path === '/notifications') return notifications(ctx);
+    if (path === '/users/me/insights') return blogInsights(ctx);
     const tab = path.match(/^\/users\/me\/(favorites|following|responses|watching)$/);
     if (tab) return personal(ctx, tab[1]);
     const account = path.match(/^\/users\/([^/]+)$/);

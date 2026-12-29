@@ -1,12 +1,15 @@
 import {
-  author, confirmAction, date, empty, error, esc, external, get, href, icon, isAdmin,
+  author, confirmAction, date, empty, esc, external, get, href, icon, isAdmin,
   isOwner, navigate, openForm, pagination, parseRoute, reload, replaceParams, resource, imageURL, segment,
-  session, stages, toast, types, withQuery, write
+  stages, toast, types, withQuery, write
 } from './shared.js';
 import { badges, budget, byRoute, managementLinks, tags, watchButton } from './browse.js';
 import { followButton } from './account.js';
 import { renderMarkdown } from './markdown.js';
 import { moderationButtons } from './admin.js';
+import { ratingLabel, reviewSection } from './ratings.js';
+import { toolInfo } from './catalog.js';
+import { discussion } from './comments.js';
 
 const attrs = (type, id) => `data-type="${type}" data-id="${esc(id)}"`;
 const reportButton = (type, id) =>
@@ -48,10 +51,12 @@ function toolDetails(item) {
   const visit = item.status === 'published' ? `data-visit="${esc(item.id)}"` : '';
   return `<section class="context-box">
     <div class="inline">
+      ${item.status === 'published' ? `<button class="plain" data-action="scroll" data-id="reviews">${ratingLabel(item)}</button>` : ''}
       ${item.platform ? `<span>平台 · ${esc(item.platform)}</span>` : ''}
       ${item.language ? `<span>语言 · ${esc(item.language)}</span>` : ''}
     </div>
-    <div class="actions">${external(item.url, '打开工具', visit)}${external(item.sourceUrl, '查看源码')}</div>
+      ${toolInfo(item)}
+      <div class="actions">${external(item.url, '打开工具', visit)}${external(item.sourceUrl, '查看源码')}</div>
   </section>`;
 }
 
@@ -84,30 +89,16 @@ function relatedList(item, result) {
   </section>`;
 }
 
-function comments(item, result) {
-  if (!result) return '';
-  if (result instanceof Error) return empty('评论加载失败', result.message, '<button class="btn" data-action="retry">重试</button>');
-  const rows = result.items.map(comment => `<article class="comment">
-    <div class="meta">${author(comment.author)}${date(comment.createdAt, true)}</div>
-    <p class="user-text">${esc(comment.body)}</p>
-    <div class="actions">
-      ${toggleButton('likes', 'comment', comment.id, comment.liked, comment.likes)}
-      ${isOwner(comment.author)
-        ? `<button class="plain danger-text" data-action="delete-comment" data-id="${esc(comment.id)}">删除评论</button>`
-        : reportButton('comment', comment.id)}
-      ${isAdmin() ? moderationButtons('comment', comment.id, 'published') : ''}
-    </div>
-  </article>`).join('');
-  const form = session.user ? `<form data-form="comment" data-owner="${esc(session.user.id)}" ${attrs(item.type, item.id)}>
-      <textarea name="body" aria-label="评论内容" placeholder="分享看法或补充使用经验…" maxlength="2000" rows="3" required></textarea>
-      <p class="error-message" role="alert"></p>
-      <button class="btn primary" type="submit">发表评论</button>
-    </form>` : '<button class="btn" data-action="auth">登录后发表评论</button>';
-  return `<section class="panel discussion" id="comments">
-    <h2>${item.type === 'tool' ? '使用评价与评论' : '评论'} · ${result.total}</h2>
-    ${form}${rows || '<p class="hint">还没有评论，欢迎分享你的想法。</p>'}
-    ${pagination(result, 'comments')}
-  </section>`;
+function commentActions(comment) {
+  return `${toggleButton('likes', 'comment', comment.id, comment.liked, comment.likes)}
+    ${isOwner(comment.author)
+      ? `<button class="plain danger-text" data-action="delete-comment" data-id="${esc(comment.id)}">删除评论</button>`
+      : reportButton('comment', comment.id)}
+    ${isAdmin() ? moderationButtons('comment', comment.id, 'published') : ''}`;
+}
+
+export function readComments({ route, id, query }, partial = false) {
+  return discussion({ type: byRoute[route], id }, query, commentActions, partial);
 }
 
 function responses(result) {
@@ -128,9 +119,10 @@ export async function read({ route, id, query }) {
   const item = await get(resource(type, id));
   const isPublic = item.status === 'published';
   const showResponses = type === 'requirement' && isOwner(item.author) && item.status !== 'draft';
-  const [profile, discussion, interest, related] = await Promise.all([
+  const [profile, comments, reviews, interest, related] = await Promise.all([
     get('/users/' + segment(item.author.id)).catch(() => null),
-    isPublic && get(withQuery('/comments', { targetType: type, targetId: id, page: query.get('comments') || 1, pageSize: 10 })).catch(err => err),
+    isPublic ? readComments({ route, id, query }) : '',
+    isPublic && type === 'tool' && get(withQuery(`${resource(type, id)}/reviews`, { page: query.get('reviews') || 1, pageSize: 10 })).catch(err => err),
     showResponses && get(withQuery(`${resource(type, id)}/responses`, { page: query.get('responses') || 1, pageSize: 10 })).catch(err => err),
     type === 'blog' ? { items: item.relatedBlogs || [] }
       : get(types[type].path + '?sort=hot&pageSize=5').catch(() => null)
@@ -155,7 +147,7 @@ export async function read({ route, id, query }) {
           <div class="inline tags">${tags(item.tags)}</div>
           ${actions(item)}
         </article>
-        ${responses(interest)}${comments(item, discussion)}
+        ${responses(interest)}${reviewSection(item, reviews, reportButton)}${comments}
       </div>
       <aside class="column">
         ${authorPanel(item, profile)}
@@ -239,23 +231,6 @@ export function changeStage(button) {
     if (next === 'closed') await write(path + '/close');
     else await write(path, { stage: next }, 'PATCH');
     toast('需求状态已更新');
-    reload(true);
-  });
-}
-
-export async function postComment(form) {
-  const { id, type } = form.dataset;
-  const body = form.elements.body.value.trim();
-  if (!body) throw error('请输入评论内容', 400);
-  await write('/comments', { targetType: type, targetId: id, body }, 'POST', form);
-  toast('评论已发布');
-  navigate(replaceParams({ comments: 1 }));
-}
-
-export function deleteComment(button) {
-  confirmAction('删除评论', '删除后此评论将不再显示。', async () => {
-    await write('/comments/' + segment(button.dataset.id), {}, 'DELETE');
-    toast('评论已删除');
     reload(true);
   });
 }

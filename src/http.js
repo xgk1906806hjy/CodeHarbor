@@ -67,14 +67,15 @@ function send(response, status, data, message = 'ok') {
 function rateLimiter() {
   const limits = new Map();
   const thresholds = new Map([['/auth/register', 8], ['/auth/login', 12], ['/auth/forgot-password', 5],
-    ['/auth/reset-password', 8], ['/reports', 12], ['/comments', 40], ['/media', 12]]);
+    ['/auth/reset-password', 8], ['/reports', 12], ['/comments', 40], ['/reviews', 40], ['/media', 12]]);
   return {
     prune(now) {
       for (const [key, item] of limits) if (item.expires <= now) limits.delete(key);
     },
     check(request, response, route, user) {
       if (request.method === 'GET') return;
-      const scope = thresholds.has(route) ? route : 'writes';
+      const review = /^\/(?:tools\/[^/]+\/reviews|reviews\/[^/]+)$/.test(route);
+      const scope = review ? '/reviews' : thresholds.has(route) ? route : 'writes';
       const key = scope + ':' + (!route.startsWith('/auth/') && user ? user.id : request.socket.remoteAddress);
       const now = Date.now();
       let item = limits.get(key);
