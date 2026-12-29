@@ -40,7 +40,10 @@ function options(args) {
 async function pick(q, v, client, iteration) {
   if (v.task || v.issue) {
     const job = q.tasks.find(item => v.task ? item.key === v.task : item.issue === Number(v.issue) && item.repo === v.github);
-    if (job) return job;
+    if (job) {
+      if (v.area && job.area !== v.area) throw new Error('指定任务与模块不一致');
+      return job;
+    }
     if (!v.issue || !v.area) throw new Error('未找到本地任务。跨工作区导入需同时传入 --issue 和 --area');
     const issue = await client.api('/issues/' + v.issue);
     const task = fromIssue(issue, (await client.api('/user')).login, scope(v.area).code);
@@ -71,7 +74,7 @@ async function main(args) {
   const unlock = q.lock();
   try {
     q.check();
-    if (v.command === 'run') ready(q.root);
+    const baseline = v.command === 'run' ? ready(q.root) : null;
     const client = v.github ? github(q.root, v.github, v['git-credential']) : null;
     for (let n = 0; n < v.cycles; n++) {
       q.check();
@@ -90,7 +93,10 @@ async function main(args) {
         job.repo = client.repo;
         q.save(job, 'published');
       }
-      if (v.command === 'run') await iterate(q, job, client, !!v.push, !!v.retry);
+      if (v.command === 'run') {
+        await iterate(q, job, client, !!v.push, !!v.retry, baseline);
+        baseline.head = job.commit;
+      }
     }
   } finally {
     unlock();

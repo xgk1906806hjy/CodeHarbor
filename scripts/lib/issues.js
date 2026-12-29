@@ -33,7 +33,7 @@ async function publish(client, task) {
   throw new Error('历史任务超过扫描上限，请先核查是否重复');
 }
 
-async function claim(client, number, task, worker) {
+async function verifyIssue(client, number, task, assigned = true) {
   if (!Number.isSafeInteger(number) || number < 1) throw new Error('无效 Issue 编号');
   const path = '/issues/' + number;
   const login = (await client.api('/user')).login;
@@ -42,11 +42,28 @@ async function claim(client, number, task, worker) {
   if (issue.state !== 'open' || issue.pull_request || issue.user.login !== login ||
       issue.body?.replace(/\r\n/g, '\n') !== entry.body || issue.title !== entry.title ||
       issue.assignees.some(u => u.login !== login)) throw new Error('Issue 已关闭、已修改、非本账号创建或已被其他成员领取');
+  if (assigned && !issue.assignees.length) throw new Error('当前账号已被取消认领');
+  return { path, login, issue };
+}
+
+async function commentOnce(client, path, marker, body) {
+  const tag = '<!-- codeharbor:' + marker + ' -->';
+  const login = (await client.api('/user')).login;
+  for (let page = 1; page <= 20; page++) {
+    const comments = await client.api(path + '/comments?per_page=100&page=' + page);
+    if (comments.some(c => c.user?.login === login && c.body?.includes(tag))) return;
+    if (comments.length < 100) return client.api(path + '/comments', 'POST', { body: tag + '\n' + body });
+  }
+  throw new Error('评论数量超过核对上限');
+}
+
+async function claim(client, number, task, worker) {
+  const { path, login, issue } = await verifyIssue(client, number, task, false);
   if (!issue.assignees.length) {
     const result = await client.api(path + '/assignees', 'POST', { assignees: [login] });
     if (!result.assignees.some(u => u.login === login)) throw new Error('认领失败');
   }
-  await client.api(path + '/comments', 'POST', { body: '已认领。' + clean(worker, 260) });
+  await commentOnce(client, path, describe(task).key + ':claim', '已认领。' + clean(worker, 260));
   return number;
 }
 
@@ -66,4 +83,4 @@ function fromIssue(issue, account, files) {
   return task;
 }
 
-module.exports = { describe, publish, claim, clean, fromIssue };
+module.exports = { describe, publish, claim, clean, fromIssue, verifyIssue, commentOnce };

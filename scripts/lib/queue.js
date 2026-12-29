@@ -11,7 +11,8 @@ function queue(root) {
   const paused = path.join(dir, 'PAUSE');
   const lock = path.join(dir, 'runner.lock');
   const history = path.join(dir, 'events.jsonl');
-  const tasks = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : [];
+  const read = () => fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : [];
+  const tasks = read();
   const save = (job, phase) => {
     job.phase = phase;
     job.updatedAt = new Date().toISOString();
@@ -26,10 +27,14 @@ function queue(root) {
     root, dir, tasks, save,
     pause() { fs.writeFileSync(paused, 'paused'); },
     resume() { fs.rmSync(paused, { force: true }); },
-    check() { if (fs.existsSync(paused)) throw new Error('已暂停，执行 resume 后可续跑'); },
+    check() {
+      if (fs.existsSync(paused)) throw Object.assign(new Error('已暂停，执行 resume 后可续跑'), { code: 'PAUSE' });
+    },
     lock() {
       try { fs.writeFileSync(lock, String(process.pid), { flag: 'wx' }); }
       catch { throw new Error('当前工作区已有执行器或残留锁，请核对 .runtime/rsi/runner.lock'); }
+      try { tasks.splice(0, tasks.length, ...read()); }
+      catch (error) { fs.unlinkSync(lock); throw error; }
       return () => fs.unlinkSync(lock);
     }
   };

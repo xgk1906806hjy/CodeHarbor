@@ -3,11 +3,12 @@ const assert = require('node:assert/strict');
 const { mkdtempSync, rmSync, rmdirSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
-const { describe, publish, claim, fromIssue } = require('../scripts/lib/issues');
+const { describe, publish, claim, fromIssue, verifyIssue, commentOnce } = require('../scripts/lib/issues');
 const { validateTask, changes, source, scope } = require('../scripts/lib/policy');
 const { queue, research } = require('../scripts/lib/queue');
-const { propose } = require('../scripts/lib/iteration');
-const { options } = require('../scripts/rsi');
+const { propose, build, assertBaseline } = require('../scripts/lib/iteration');
+const { inspectTap } = require('../scripts/lib/check');
+const { options, pick } = require('../scripts/rsi');
 
 const root = resolve(__dirname, '..');
 const task = { title: '更新筛选说明', kind: 'feature', evidence: '日期字段缺少说明', acceptance: ['能看到说明'], files: ['public/browse.js'] };
@@ -56,6 +57,7 @@ test('识别已发布任务，认领排除其他成员和修改过的 Issue', as
     if (path === '/user') return { login: 'maintainer' };
     if (path.startsWith('/issues?')) return [ticket];
     if (path === '/issues/7') return ticket;
+    if (path.includes('/comments?')) return [];
     if (path.endsWith('/assignees')) return { assignees: [{ login: 'maintainer' }] };
   } };
   assert.equal((await publish(client, task)).number, 7);
@@ -94,6 +96,7 @@ test('调研去重，独立复核拒绝后不会进入执行阶段', async () =>
 test('队列持久化、互斥和暂停状态可跨执行恢复', t => {
   const temp = mkdtempSync(join(tmpdir(), 'harbor-queue-'));
   const q = queue(temp);
+  const stale = queue(temp);
   t.after(() => {
     rmSync(join(q.dir, 'events.jsonl'), { force: true });
     rmSync(join(q.dir, 'queue.json'), { force: true });
@@ -111,4 +114,60 @@ test('队列持久化、互斥和暂停状态可跨执行恢复', t => {
   again.check();
   assert.equal(again.tasks[0].key, entry.key);
   unlock();
+  const finish = stale.lock();
+  assert.equal(stale.tasks[0].key, entry.key);
+  finish();
+});
+
+test('启动分支、提交和指定模块不能在调研期间被替换', async () => {
+  const baseline = { branch: 'feature/A', head: 'a' };
+  assert.throws(() => assertBaseline({ ...baseline, branch: 'feature/B' }, baseline));
+  assert.throws(() => assertBaseline({ ...baseline, head: 'b' }, baseline));
+  await assert.rejects(pick({ ...mock, tasks: [job] }, { task: entry.key, area: 'auth' }), /模块不一致/);
+});
+
+test('恢复时核对 Issue 归属，完成评论在响应丢失时去重', async () => {
+  const login = 'maintainer';
+  const assigned = { ...ticket, assignees: [{ login }] };
+  const comments = [];
+  const api = async (path, method, body) => {
+    if (path === '/user') return { login };
+    if (path === '/issues/7') return assigned;
+    if (method === 'POST') comments.push({ ...body, user: { login } });
+    else return comments;
+  };
+  await verifyIssue({ api }, 7, task);
+  for (const change of [{ state: 'closed' }, { assignees: [] }, { title: '其他任务' }, { assignees: [{ login: 'other' }] }]) {
+    await assert.rejects(verifyIssue({ api: async path => path === '/user' ? { login } : { ...assigned, ...change } }, 7, task));
+  }
+  await commentOnce({ api }, '/issues/7', 'case:done:abc', '完成');
+  await commentOnce({ api }, '/issues/7', 'case:done:abc', '完成');
+  assert.equal(comments.length, 1);
+});
+
+test('回归必须是同名用例从真实断言失败转为全部通过，跳过不能算成功', () => {
+  const green = 'ok 1 - 标签\n# tests 1\n# pass 1\n# fail 0\n# skipped 0\n# cancelled 0\n# todo 0\n';
+  const red = 'not ' + green.replace('pass 1', 'pass 0').replace('fail 0', 'fail 1') + "  code: 'ERR_ASSERTION'\n";
+  const names = inspectTap(red, 1, true);
+  assert.deepEqual(inspectTap(green, 0, false, names), names);
+  assert.throws(() => inspectTap(red.replace('ERR_ASSERTION', 'ERR_MODULE_NOT_FOUND'), 1, true));
+  assert.throws(() => inspectTap(green, 0, true));
+  for (const field of ['skipped', 'cancelled', 'todo']) {
+    assert.throws(() => inspectTap(green.replace(field + ' 0', field + ' 1'), 0, false, names));
+  }
+  assert.throws(() => inspectTap(green.replace('标签', '其他'), 0, false, names));
+});
+
+test('仅定向用例失败可自动纠正一次，暂停可直接恢复', async () => {
+  const baseline = { branch: 'feature/a', head: 'a' };
+  const phases = [];
+  const q = { ...mock, save: (_, phase) => phases.push(phase) };
+  const failure = () => { throw Object.assign(new Error('无法复现'), { feedback: '旧版已通过' }); };
+  const sample = { ...job, attempts: 0 };
+  await assert.rejects(build(q, sample, baseline, async () => ({}), failure, () => baseline));
+  assert.equal(sample.attempts, 2);
+  assert.deepEqual(phases, ['developing', 'correcting', 'developing', 'blocked']);
+  const pause = async () => { throw Object.assign(new Error('暂停'), { code: 'PAUSE' }); };
+  await assert.rejects(build(q, sample, baseline, pause));
+  assert.equal(phases.at(-1), 'paused');
 });

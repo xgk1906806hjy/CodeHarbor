@@ -66,6 +66,11 @@ function changes(root, job, result) {
       if (before || files.has(file) || existsSync(join(root, file)) || !after.includes('test(') || !after.includes('assert.')) {
         throw new Error('回归用例必须是新建的独立断言测试');
       }
+      if (after.includes('./fixture') && after.includes('/api/v1/')) {
+        throw Object.assign(new Error('回归用例使用了错误的内部路径'), {
+          feedback: 'fixture 直接调用内部 handler。使用 /blogs 等路径，必须去掉 /api/v1 前缀。'
+        });
+      }
       files.set(file, after.trimEnd() + '\n');
       continue;
     }
