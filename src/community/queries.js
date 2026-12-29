@@ -63,8 +63,9 @@ function keywordClause(keyword, params) {
   const byAuthor = " OR c.author_id IN (SELECT id FROM users WHERE instr(lower(username),lower(?)) OR instr(lower(nickname),lower(?)))";
   // Trigrams need at least three code points. Short tags such as JS and Go use literal substring matching.
   if ([...keyword].length < 3) {
-    params.push(keyword, keyword, keyword);
-    return "(instr(lower(c.title || char(0) || c.summary || char(0) || c.body || char(0) || c.category || char(0) || c.tags || char(0) || c.platform || char(0) || c.language),lower(?))" + byAuthor + ")";
+    params.push(keyword, keyword, keyword, keyword);
+    return "(instr(lower(c.title || char(0) || c.summary || char(0) || c.body || char(0) || c.category || char(0) || c.platform || char(0) || c.language),lower(?))" +
+      " OR EXISTS(SELECT 1 FROM json_each(c.tags) WHERE instr(lower(value),lower(?)))" + byAuthor + ")";
   }
   params.push('"' + keyword.replaceAll('"', '""') + '"', keyword, keyword);
   return '(c.search_id IN (SELECT rowid FROM content_search WHERE content_search MATCH ?)' + byAuthor + ')';
